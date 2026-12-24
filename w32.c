@@ -77,6 +77,7 @@ enum { API_EXIT, API_MESSAGE, API_MODULE, API_REGISTER, API_CREATE,
        API_GETTEXT, API_SETTEXT, API_GETFOCUS, API_SETFOCUS, API_GETID, API_SENDMESSAGE,
        API_GLOBALALLOC, API_GLOBALLOCK, API_GLOBALUNLOCK, API_GLOBALFREE,
        API_DLGSETTEXT, API_DLGGETTEXT, API_DLGSENDMESSAGE,
+       API_OLDTEXTSIZE, API_TEXTCHARSET,
 #endif
        API_CHARNEXT, API_CHARPREV, API_STRCPYN, API_STRCMPI, API_STRCAT,
        API_COUNT };
@@ -169,7 +170,9 @@ static struct api { const char *dll; const char *name; unsigned argc; U32 iat; }
     {"KERNEL32.DLL","GlobalFree",1,0},
     {"USER32.DLL","SetDlgItemTextA",3,0},
     {"USER32.DLL","GetDlgItemTextA",4,0},
-    {"USER32.DLL","SendDlgItemMessageA",5,0}
+    {"USER32.DLL","SendDlgItemMessageA",5,0},
+    {"GDI32.DLL","GetTextExtentPointA",4,0},
+    {"GDI32.DLL","GetTextCharset",1,0}
 #endif
     ,{"USER32.DLL","CharNextA",1,0},
     {"USER32.DLL","CharPrevA",2,0},
@@ -1304,8 +1307,22 @@ static const char *win_api(struct cpu *c, unsigned api, U32 *a)
         a[0]=EDIT_HWND;api=API_SENDMESSAGE;
     }
 #endif
+#ifdef W32_WIDE_GUI
+    /* The two horizontal text extents use the same fixed/proportional raster
+       font and identity mapping. No kerning, spacing overrides or printer DCs. */
+    if(api==API_OLDTEXTSIZE)api=API_TEXTSIZE;
+#endif
     switch (api) {
 #ifdef W32_WIDE_GUI
+    case API_TEXTCHARSET:
+        /* Both exposed stock fonts map to the existing ANSI TEXTMETRIC
+           convention, with only printable ASCII actually implemented. */
+        c->r[0]=1; /* DEFAULT_CHARSET on failure */
+        d=lookup_dc(a[0]);
+#ifdef W32_NANOX
+        if(d&&w32_gdi_text_metrics(d->font==STOCK_SYSTEM_FIXED,&fm))c->r[0]=0;
+#endif
+        return 0;
     case API_COMMANDLINE:
         c->r[0]=COMMAND_BASE;return 0;
     case API_STARTUPINFO:

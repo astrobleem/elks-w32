@@ -84,6 +84,17 @@ SetBkMode:
 .globl GetTextMetricsA
 GetTextMetricsA:
     jmp *iat_GetTextMetricsA
+#ifdef WITH_FONTQUERY
+.globl GetTextExtentPointA
+GetTextExtentPointA:
+    jmp *iat_GetTextExtentPointA
+.globl PatBlt
+PatBlt:
+    jmp *iat_PatBlt
+.globl GetTextCharset
+GetTextCharset:
+    jmp *iat_GetTextCharset
+#endif
 .globl GetTextExtentPoint32A
 GetTextExtentPoint32A:
     jmp *iat_GetTextExtentPoint32A
@@ -140,6 +151,11 @@ ilt_GDI32:
     .long api_SetBkColor - 0x400000
     .long api_SetBkMode - 0x400000
     .long api_GetTextMetricsA - 0x400000
+#ifdef WITH_FONTQUERY
+    .long api_GetTextExtentPointA - 0x400000
+    .long api_GetTextCharset - 0x400000
+    .long api_PatBlt - 0x400000
+#endif
     .long api_GetTextExtentPoint32A - 0x400000
     .long api_GetDeviceCaps - 0x400000
     .long api_ExtTextOutA - 0x400000
@@ -206,6 +222,14 @@ iat_SetBkMode:
     .long api_SetBkMode - 0x400000
 iat_GetTextMetricsA:
     .long api_GetTextMetricsA - 0x400000
+#ifdef WITH_FONTQUERY
+iat_GetTextExtentPointA:
+    .long api_GetTextExtentPointA - 0x400000
+iat_GetTextCharset:
+    .long api_GetTextCharset - 0x400000
+iat_PatBlt:
+    .long api_PatBlt - 0x400000
+#endif
 iat_GetTextExtentPoint32A:
     .long api_GetTextExtentPoint32A - 0x400000
 iat_GetDeviceCaps:
@@ -326,6 +350,20 @@ api_GetTextMetricsA:
     .word 0
     .asciz "GetTextMetricsA"
     .align 2
+#ifdef WITH_FONTQUERY
+api_GetTextExtentPointA:
+    .word 0
+    .asciz "GetTextExtentPointA"
+    .align 2
+api_GetTextCharset:
+    .word 0
+    .asciz "GetTextCharset"
+    .align 2
+api_PatBlt:
+    .word 0
+    .asciz "PatBlt"
+    .align 2
+#endif
 api_GetTextExtentPoint32A:
     .word 0
     .asciz "GetTextExtentPoint32A"
