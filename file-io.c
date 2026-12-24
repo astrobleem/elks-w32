@@ -184,6 +184,19 @@ static int output_still_valid(void)
            fstat(OUTPUT_FD,&st)>=0&&file_regular(&st)&&
            file_same(&output_stat,&st)&&(U32)st.st_size==output_state.size;
 }
+int w32_file_dialog_name(unsigned save,char *out,unsigned cap)
+{
+    const char *name;unsigned n;
+    if(save){
+        if(!output_ready||output_state.claimed||output_state.size||!output_still_valid())return 0;
+        name=output_authorized;
+    }else{
+        if(!file_still_valid())return 0;
+        name=file_authorized;
+    }
+    n=(unsigned)strlen(name)+1u;if(!cap||n>cap)return 0;
+    memcpy(out,name,n);return 1;
+}
 static int output_release(void)
 {
     unsigned remaining=output_state.active;

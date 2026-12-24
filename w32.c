@@ -77,7 +77,7 @@ enum { API_EXIT, API_MESSAGE, API_MODULE, API_REGISTER, API_CREATE,
        API_DLGSETTEXT, API_DLGGETTEXT, API_DLGSENDMESSAGE,
        API_OLDTEXTSIZE, API_TEXTCHARSET,
        API_POSTMESSAGE, API_PEEKMESSAGE,
-       API_SCREENTOCLIENT, API_CHILDFROMPOINT, API_LASTPOPUP, API_MOVEWINDOW, API_ENABLEWINDOW, API_TABTEXT, API_GETWINDOWLONG, API_SETWINDOWLONG, API_SETLASTERROR, API_LOCALTIME, API_LOPEN, API_LREAD, API_LCLOSE, API_LLSEEK, API_LCREAT, API_LWRITE, API_FINDFIRST, API_FINDCLOSE, API_FOREGROUND, API_LOADICON, API_CREATEFONT, API_OPENCLIP, API_CLOSECLIP, API_CLIPFORMAT, API_REGMSG, API_GETSYSMENU, API_GETPROFILE, API_CREATEDIALOG, API_ISDIALOG, API_FINDTEXT, API_COMMDLGERROR,
+       API_SCREENTOCLIENT, API_CHILDFROMPOINT, API_LASTPOPUP, API_MOVEWINDOW, API_ENABLEWINDOW, API_TABTEXT, API_GETWINDOWLONG, API_SETWINDOWLONG, API_SETLASTERROR, API_LOCALTIME, API_LOPEN, API_LREAD, API_LCLOSE, API_LLSEEK, API_LCREAT, API_LWRITE, API_FINDFIRST, API_FINDCLOSE, API_FOREGROUND, API_LOADICON, API_CREATEFONT, API_OPENCLIP, API_CLOSECLIP, API_CLIPFORMAT, API_REGMSG, API_GETSYSMENU, API_GETPROFILE, API_CREATEDIALOG, API_ISDIALOG, API_FINDTEXT, API_COMMDLGERROR, API_OPENFILEDIALOG, API_SAVEFILEDIALOG,
 #endif
        API_CHARNEXT, API_CHARPREV, API_STRCPYN, API_STRCMPI, API_STRCAT,
        API_FILETITLE, API_DATEFORMAT, API_TIMEFORMAT, API_LOCALEINFO,
@@ -206,7 +206,9 @@ static struct api { const char *dll; const char *name; unsigned argc; U32 iat; }
     {"USER32.DLL","CreateDialogParamA",5,0},
     {"USER32.DLL","IsDialogMessageA",2,0},
     {"COMDLG32.DLL","FindTextA",1,0},
-    {"COMDLG32.DLL","CommDlgExtendedError",0,0}
+    {"COMDLG32.DLL","CommDlgExtendedError",0,0},
+    {"COMDLG32.DLL","GetOpenFileNameA",1,0},
+    {"COMDLG32.DLL","GetSaveFileNameA",1,0}
 #endif
     ,{"USER32.DLL","CharNextA",1,0},
     {"USER32.DLL","CharPrevA",2,0},
@@ -1016,6 +1018,7 @@ static U32 parent_user_data,edit_user_data,dialog_proc;
 static unsigned dialog_destroying;
 #include "dialog-nx.h"
 #include "find-io.h"
+#include "filepick-io.h"
 #endif
 static U32 class_background;
 static unsigned winw, winh;
@@ -1365,46 +1368,16 @@ static const char *finish_callback(struct cpu *c)
     return 0;
 }
 #if defined(W32_WIDE_GUI) && defined(W32_NANOX)
-#include "tab-layout.h"
+#include "tab-draw.h"
 static const char *tabbed_api(U32 *a,U32 *result)
 {
     struct gdi_dc *d=lookup_dc(a[0]);
-    struct w32_text_metrics fm;
-    struct tab_plan plan;
-    unsigned stops[TAB_STOP_CAP],i,width,height,n,x,y,origin,nstop,fixed;
-    char text[TAB_TEXT_CAP+1u];
-    U8 *p;
-    GUI_STORAGE;
+    struct w32_tab_dc dc;
     *result=0;
-    if(!d||!dc_extent(d,&width,&height)||mono_target(d)||
-       a[1]>=width||a[2]>=height||a[7]>a[1]||
-       !a[4]||a[4]>TAB_TEXT_CAP||a[5]>TAB_STOP_CAP||(!a[5]&&a[6]))return 0;
-    n=(unsigned)a[4];x=(unsigned)a[1];y=(unsigned)a[2];
-    nstop=(unsigned)a[5];origin=(unsigned)a[7];
-    p=GUI_IN(a[3],n);if(!p)return "invalid TabbedTextOutA counted string";
-    memcpy(text,p,n);text[n]=0;
-    if(nstop) {
-        p=GUI_IN(a[6],4u*nstop);if(!p)return "invalid TabbedTextOutA stop array";
-        for(i=0;i<nstop;++i) {
-            if(!r32(p+4u*i)||r32(p+4u*i)>32767uL)return 0;
-            stops[i]=(unsigned)r32(p+4u*i);
-        }
-    }
-    fixed=font_kind(d->font);
-    if(!w32_gdi_text_metrics(fixed,&fm)||fm.height>height-y||
-       !tab_layout(fixed,text,n,x,origin,width,fm.average,fm.height,
-                   stops,nstop,w32_gdi_text_size,&plan))return 0;
-    /* Complete validation and measurement precede any drawing. Fill the
-       entire opaque span, not just the glyph cells on either side of tabs. */
-    if(d->bk_mode==OPAQUE){
-        if(d==&memory_dc)w32_bitmap_fill(x,y,x+plan.width,y+fm.height,d->bk_color);
-        else w32_window_fill(x,y,x+plan.width,y+fm.height,d->bk_color);
-    }
-    for(i=0;i<plan.nrun;++i)
-        if(!w32_gdi_text(d==&memory_dc,fixed,plan.run[i].x,y,
-                        text+plan.run[i].first,plan.run[i].count,
-                        d->text_color,d->bk_color,0))return "Nano-X tabbed text render failed";
-    *result=((U32)fm.height<<16)|plan.width;return 0;
+    if(!d||!dc_extent(d,&dc.width,&dc.height)||mono_target(d))return 0;
+    dc.fixed=font_kind(d->font);dc.memory=d==&memory_dc;dc.opaque=d->bk_mode==OPAQUE;
+    dc.text_color=d->text_color;dc.bk_color=d->bk_color;
+    return w32_tab_draw(a,&dc,result);
 }
 #endif
 static const char *win_api(struct cpu *c, unsigned api, U32 *a)
@@ -1738,6 +1711,19 @@ dialog_edit_message:
         return 0;
     case API_COMMDLGERROR:
         c->r[0]=w32_find_error();return 0;
+    case API_OPENFILEDIALOG:
+    case API_SAVEFILEDIALOG:
+        {
+            const char *error;
+            c->r[0]=0;
+            if(!window_live||!visible||iconic||destroying||painting||common_live||w32_dialog_handle()){
+                w32_find_error_set(W32_FIND_INITIALIZATION);return 0;
+            }
+            common_live=1;
+            error=w32_filepick_api(api==API_SAVEFILEDIALOG,a[0],HWND_ONE,&c->r[0]);
+            common_live=0;paint_pending=paint_erase=1;
+            return error;
+        }
     case API_FINDTEXT:
         c->r[0]=0;
         if(!window_live||!visible||iconic||destroying||painting||common_live||w32_dialog_handle()){
@@ -3123,7 +3109,8 @@ int main(int argc, char **argv)
         return 126; }
 #ifdef W32_WIDE_GUI
     w32_resource_init(resource_rva,resource_size);
-    w32_files_prepare(apis[API_LOPEN].iat!=0||apis[API_FINDFIRST].iat!=0,apis[API_LCREAT].iat!=0,apis[API_GETPROFILE].iat!=0);
+    w32_files_prepare(apis[API_LOPEN].iat!=0||apis[API_FINDFIRST].iat!=0||apis[API_OPENFILEDIALOG].iat!=0,
+                      apis[API_LCREAT].iat!=0||apis[API_SAVEFILEDIALOG].iat!=0,apis[API_GETPROFILE].iat!=0);
 #endif
     error = run_pe(&result);
 #if !defined(W32_ELKS_WIDE) || defined(W32_WIDE_GUI)

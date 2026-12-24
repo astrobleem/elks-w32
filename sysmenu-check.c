@@ -2,8 +2,7 @@
 #include <assert.h>
 #include <stdint.h>
 #include <stdio.h>
-typedef uint32_t U32;
-#include "wide-sysmenu.h"
+#include "owned-state.c"
 int main(void)
 {
     U32 a,b;

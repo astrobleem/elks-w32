@@ -10,6 +10,8 @@ enum w32_file_api_id {
 void w32_files_prepare(int read_enabled,int write_enabled,int profile_enabled);
 const char *w32_profile_api(uint32_t *args,uint32_t *result,uint32_t *last_error);
 int w32_files_release(void);
+/* Query only the already verified input or unused empty output capability. */
+int w32_file_dialog_name(unsigned save,char *out,unsigned cap);
 const char *w32_files_api(unsigned api,uint32_t *args,uint32_t *result,uint32_t *last_error);
 int w32_file_span(uint32_t addr,unsigned n,int writable);
 int w32_file_read(uint32_t addr,uint8_t *buf,unsigned n);

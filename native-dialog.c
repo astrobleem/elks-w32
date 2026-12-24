@@ -7,6 +7,7 @@
 #include "dialog-model.h"
 #include "dialog-edit.h"
 #include "find-io.h"
+#include "filepick-io.h"
 #include "resource-io.h"
 #include "window-nx.h"
 #include "edit-nx.h"
@@ -23,7 +24,10 @@
 #define FIND_UP 0x420u
 #define FIND_DOWN 0x421u
 #define FIND_EDIT 0x480u
-static unsigned find_mode,find_limit,control_disabled[W32_DLG_ITEMS];
+#define FILE_CHOICE 0x92u
+#define FILE_CHOICE_ID 103u
+static unsigned find_mode,find_limit,file_mode,control_disabled[W32_DLG_ITEMS];
+static struct w32_file_pick file_pick;
 static uint32_t find_options;
 static GR_WINDOW_ID dialog,child[W32_DLG_ITEMS];
 static GR_GC_ID gc;
@@ -173,6 +177,11 @@ static int draw_child(unsigned i)
         txt(child[i],0,0,c->text,BLACK);
     }else if(c->kind==FIND_CHECK||c->kind==FIND_RADIO){
         return draw_option(i,tw,th);
+    }else if(c->kind==FILE_CHOICE){
+        int match=w32_filepick_matches(&file_pick,entry.text);
+        fill(child[i],0,0,r->w,r->h,WHITE);GrSetGCForeground(gc,BLACK);GrRect(child[i],gc,0,0,(int)r->w,(int)r->h);
+        if(match)fill(child[i],2,2,r->w-4u,r->h-4u,GR_RGB(0,0,128));
+        txt(child[i],4,(r->h-th)/2u,c->text,match?WHITE:BLACK);
     }else{
         GR_COLOR mark=control_disabled[i]?GR_RGB(128,128,128):BLACK;
         GrSetGCForeground(gc,mark);
@@ -227,6 +236,21 @@ static int find_refresh(void)
     if(control_disabled[i]&&GrGetFocus()==child[i])return w32_dialog_set_focus(token+1u+entry_item);
     return redraw_children();
 }
+static int file_refresh(void)
+{
+    unsigned i=id_index(1u);
+    if(!file_mode||i==W32_DLG_ITEMS)return 0;
+    control_disabled[i]=!w32_filepick_matches(&file_pick,entry.text);
+    if(!shown)return 1;
+    if(control_disabled[i]&&GrGetFocus()==child[i])return w32_dialog_set_focus(token+1u+entry_item);
+    return redraw_children();
+}
+static int file_select(void)
+{
+    if(!dedit_set(&entry,file_pick.name)||!dedit_selection(&entry,0,0xffffffffUL)||
+       !w32_dialog_set_focus(token+1u+entry_item))return 0;
+    return file_refresh();
+}
 unsigned w32_dialog_handle(void){return token;}
 unsigned w32_dialog_first_focus(void){return token?token+1u+model.first_focus:0;}
 unsigned w32_dialog_focus(void)
@@ -254,7 +278,7 @@ void w32_dialog_close(void)
     for(i=0;i<W32_DLG_ITEMS;++i){if(child[i])GrDestroyWindow(child[i]);child[i]=0;}
     if(dialog)GrDestroyWindow(dialog);
     if(gc)GrDestroyGC(gc);
-    dialog=0;gc=0;shown=token=last_child=last_note=0;entry_item=W32_DLG_ITEMS;memset(&entry,0,sizeof entry);find_mode=find_limit=0;find_options=0;memset(control_disabled,0,sizeof control_disabled);
+    dialog=0;gc=0;shown=token=last_child=last_note=0;entry_item=W32_DLG_ITEMS;memset(&entry,0,sizeof entry);find_mode=find_limit=file_mode=0;find_options=0;memset(control_disabled,0,sizeof control_disabled);
     if(restore)w32_window_set_focus(1u);
 }
 static int open_model(void)
@@ -315,7 +339,7 @@ int w32_dialog_open(uint32_t id)
     k=w32_resource_data(5u,id,&at,&n);if(k!=1)return k;
     if(!n||n>sizeof resource_blob||(at&3uL)||!w32_resource_read(at,resource_blob,(unsigned)n)||
        !dlg_parse(resource_blob,(unsigned)n,&model))return -1;
-    find_mode=0;memset(control_disabled,0,sizeof control_disabled);return open_model();
+    find_mode=file_mode=0;memset(control_disabled,0,sizeof control_disabled);return open_model();
 }
 static void find_item(unsigned kind,unsigned id,unsigned x,unsigned y,unsigned w,unsigned h,const char *text,unsigned style,int disabled)
 {
@@ -328,7 +352,7 @@ int w32_dialog_open_find(const char *text,unsigned cap,uint32_t flags)
 {
     if(dialog||next_token>DLG_TOKEN_LAST||!cap||cap>DEDIT_CAP)return 0;
     memset(&model,0,sizeof model);memset(control_disabled,0,sizeof control_disabled);
-    find_mode=1;find_limit=cap-1u;find_options=flags&7uL;
+    file_mode=0;find_mode=1;find_limit=cap-1u;find_options=flags&7uL;
     model.style=0x80c80001UL;model.x=184;model.y=50;model.width=200;model.height=80;
     strcpy(model.title,"Find");model.first_focus=1;
     find_item(W32_DLG_STATIC,101,6,6,124,10,"Find what:",0,0);
@@ -377,6 +401,46 @@ int w32_dialog_hide(void)
     if(g.wid!=dialog||g.mapped)return 0;
     shown=0;if(restore)w32_window_set_focus(1u);return 1;
 }
+/* A real synchronous owned modal selection on the existing Nano-X
+ * server. Owner events are ignored during this modal interaction; the
+ * interpreter requests a normal parent redraw on return. */
+int w32_dialog_file_pick(const struct w32_file_pick *pick)
+{
+    GR_EVENT ev;
+    unsigned msg,wp,target,previous=w32_window_focus();
+    int answer=-1,k,done=0;
+    if(dialog||next_token>DLG_TOKEN_LAST)return -1;
+    memset(&model,0,sizeof model);memset(control_disabled,0,sizeof control_disabled);
+    file_pick=*pick;file_mode=1;find_mode=0;
+    model.style=0x80c80001UL;model.x=184;model.y=50;model.width=200;model.height=80;
+    strcpy(model.title,pick->title);model.first_focus=1;
+    find_item(W32_DLG_STATIC,101,6,6,124,10,"File name:",0,0);
+    find_item(W32_DLG_EDIT,FIND_EDIT,6,19,124,14,"",0,0);
+    find_item(W32_DLG_STATIC,102,6,38,124,10,"Authorized file:",0,0);
+    find_item(pick->matching?FILE_CHOICE:W32_DLG_STATIC,FILE_CHOICE_ID,6,50,124,15,
+              pick->matching?pick->name:"No matching file",0,0);
+    find_item(W32_DLG_STATIC,104,6,68,124,10,pick->filter,0,0);
+    find_item(W32_DLG_BUTTON,1,140,19,54,16,pick->save?"Save":"Open",1,0);
+    find_item(W32_DLG_BUTTON,2,140,39,54,16,"Cancel",0,0);
+    if(!open_model()||!dedit_set(&entry,pick->initial)||!file_refresh()||
+       !dedit_selection(&entry,0,0xffffffffUL)||!w32_dialog_show())goto finish;
+    while(!done){
+        GrGetNextEvent(&ev);
+        if(ev.type==GR_EVENT_TYPE_ERROR||ev.type==GR_EVENT_TYPE_NONE)break;
+        k=w32_dialog_event(&ev,&msg,&wp,&target);
+        if(k<0)break;
+        if(k!=2)continue;
+        if(target!=token)break;
+        if(msg==0x0010u||(msg==0x0111u&&wp==2u)){answer=0;done=1;}
+        else if(msg==0x0111u&&wp==1u&&last_child==w32_dialog_item(1u)&&w32_filepick_matches(&file_pick,entry.text)){
+            answer=1;done=1;
+        }else break;
+    }
+finish:
+    w32_dialog_close();
+    if(previous==1u||previous==EDIT_HWND)w32_window_set_focus(previous);
+    return answer;
+}
 uint32_t w32_dialog_control_id(uint32_t handle)
 {
     unsigned i=child_index(handle);
@@ -421,6 +485,7 @@ int w32_dialog_set_text(uint32_t id,const char *s)
     if(i==W32_DLG_ITEMS)return 0;
     if(i==entry_item){
         if(!dedit_set(&entry,s))return 0;
+        if(file_mode)return file_refresh()?1:0;
         return find_mode?(find_refresh()?1:0):2;
     }
     n=(unsigned)strlen(s);if(!n||n>W32_DLG_TEXT)return 0;
@@ -463,6 +528,7 @@ int w32_dialog_event(const GR_EVENT *e,unsigned *msg,unsigned *wp,unsigned *targ
     if(e->type==GR_EVENT_TYPE_BUTTON_UP&&(e->button.changebuttons&GR_BUTTON_L)){
         if(model.item[i].kind==W32_DLG_STATIC||control_disabled[i])return 1;
         if(e->button.x<0||e->button.y<0||e->button.x>=(int)childrect[i].w||e->button.y>=(int)childrect[i].h)return 1;
+        if(model.item[i].kind==FILE_CHOICE)return file_select()?1:-1;
         if(i==entry_item){
             unsigned x=3u;
             for(j=entry.first;j<entry.len;++j){
@@ -508,9 +574,11 @@ int w32_dialog_event(const GR_EVENT *e,unsigned *msg,unsigned *wp,unsigned *targ
             }
             changed=dedit_char(&entry,e->keystroke.ch);
             if(!changed)return 1;
+            if(file_mode)return changed>0?(file_refresh()?1:-1):1;
             if(find_mode)return changed>0?(find_refresh()?1:-1):1;
             last_note=changed>0?0x0400u:0x0501u;
         }else{
+            if(model.item[i].kind==FILE_CHOICE&&e->keystroke.ch==' ')return file_select()?1:-1;
             if(model.item[i].kind==FIND_CHECK||model.item[i].kind==FIND_RADIO){
                 if(e->keystroke.ch==' '){find_toggle(i);return redraw_children()?1:-1;}
                 if(model.item[i].kind==FIND_RADIO&&(e->keystroke.ch==MWKEY_LEFT||e->keystroke.ch==MWKEY_RIGHT||

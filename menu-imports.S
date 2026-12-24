@@ -21,6 +21,23 @@ GetSystemMenu:
 .globl lstrcmpA
 lstrcmpA:
     jmp *iat_lstrcmpA
+#ifdef WITH_FILEPICK
+.globl _lopen
+_lopen:
+    jmp *iat__lopen
+.globl _lread
+_lread:
+    jmp *iat__lread
+.globl _lclose
+_lclose:
+    jmp *iat__lclose
+.globl _lcreat
+_lcreat:
+    jmp *iat__lcreat
+.globl _lwrite
+_lwrite:
+    jmp *iat__lwrite
+#endif
 #endif
 #ifdef WITH_DIALOG
 .globl CreateDialogParamA
@@ -54,6 +71,14 @@ FindTextA:
 .globl CommDlgExtendedError
 CommDlgExtendedError:
     jmp *iat_CommDlgExtendedError
+#ifdef WITH_FILEPICK
+.globl GetOpenFileNameA
+GetOpenFileNameA:
+    jmp *iat_GetOpenFileNameA
+.globl GetSaveFileNameA
+GetSaveFileNameA:
+    jmp *iat_GetSaveFileNameA
+#endif
 #endif
 #ifdef WITH_DIALOG_EDIT
 .globl SendDlgItemMessageA
@@ -154,6 +179,13 @@ ilt_KERNEL32:
     .long api_ExitProcess-0x400000
 #ifdef WITH_DIALOG
     .long api_lstrcmpA-0x400000
+#ifdef WITH_FILEPICK
+    .long api__lopen-0x400000
+    .long api__lread-0x400000
+    .long api__lclose-0x400000
+    .long api__lcreat-0x400000
+    .long api__lwrite-0x400000
+#endif
 #endif
     .long api_GetModuleHandleA-0x400000
     .long 0
@@ -212,6 +244,10 @@ ilt_GDI32:
 ilt_COMDLG32:
     .long api_FindTextA-0x400000
     .long api_CommDlgExtendedError-0x400000
+#ifdef WITH_FILEPICK
+    .long api_GetOpenFileNameA-0x400000
+    .long api_GetSaveFileNameA-0x400000
+#endif
     .long 0
 #endif
 .section .idata$5,"aw"
@@ -219,6 +255,13 @@ iat_KERNEL32:
 iat_ExitProcess: .long api_ExitProcess-0x400000
 #ifdef WITH_DIALOG
 iat_lstrcmpA: .long api_lstrcmpA-0x400000
+#ifdef WITH_FILEPICK
+iat__lopen: .long api__lopen-0x400000
+iat__lread: .long api__lread-0x400000
+iat__lclose: .long api__lclose-0x400000
+iat__lcreat: .long api__lcreat-0x400000
+iat__lwrite: .long api__lwrite-0x400000
+#endif
 #endif
 iat_GetModuleHandleA: .long api_GetModuleHandleA-0x400000
     .long 0
@@ -277,6 +320,10 @@ iat_DeleteObject: .long api_DeleteObject-0x400000
 iat_COMDLG32:
 iat_FindTextA: .long api_FindTextA-0x400000
 iat_CommDlgExtendedError: .long api_CommDlgExtendedError-0x400000
+#ifdef WITH_FILEPICK
+iat_GetOpenFileNameA: .long api_GetOpenFileNameA-0x400000
+iat_GetSaveFileNameA: .long api_GetSaveFileNameA-0x400000
+#endif
     .long 0
 #endif
 .section .idata$6,"aw"
@@ -285,6 +332,18 @@ api_ExitProcess: .word 0
 #ifdef WITH_DIALOG
 api_lstrcmpA: .word 0
     .asciz "lstrcmpA"
+#ifdef WITH_FILEPICK
+api__lopen: .word 0
+    .asciz "_lopen"
+api__lread: .word 0
+    .asciz "_lread"
+api__lclose: .word 0
+    .asciz "_lclose"
+api__lcreat: .word 0
+    .asciz "_lcreat"
+api__lwrite: .word 0
+    .asciz "_lwrite"
+#endif
 #endif
 api_GetModuleHandleA: .word 0
     .asciz "GetModuleHandleA"
@@ -318,6 +377,12 @@ api_FindTextA: .word 0
     .asciz "FindTextA"
 api_CommDlgExtendedError: .word 0
     .asciz "CommDlgExtendedError"
+#ifdef WITH_FILEPICK
+api_GetOpenFileNameA: .word 0
+    .asciz "GetOpenFileNameA"
+api_GetSaveFileNameA: .word 0
+    .asciz "GetSaveFileNameA"
+#endif
 #endif
 #ifdef WITH_DIALOG_EDIT
 api_SendDlgItemMessageA: .word 0

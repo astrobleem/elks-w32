@@ -3,8 +3,7 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
-typedef uint32_t U32;
-#include "wide-post.h"
+#include "owned-state.c"
 int main(void)
 {
     struct post_queue q={0};struct post_item i;unsigned n;
