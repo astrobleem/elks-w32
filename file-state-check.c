@@ -6,7 +6,9 @@ typedef uint32_t U32;
 #include "file-model.h"
 int main(void)
 {
-    struct file_model m={{{0,0}},535u,0};
+    struct file_model m={{{0,0,0}},535u,0};
+    struct file_model sharing={{{0,0,0}},16u,0};
+    U32 args[7]={1,0x80000000uL,1,0,3,0x80,0},err=99;
     struct file_slot *slot;
     struct output_model out={0,0,0,0};
     U32 a,b,c,d,e,pos;
@@ -20,8 +22,8 @@ int main(void)
     assert(!file_name_valid("../NOTE.TXT")&&!file_name_valid("C:\\NOTE.TXT")&&!file_name_valid("/NOTE.TXT"));
     assert(!file_name_valid("NUL.TXT")&&!file_name_valid("con")&&!file_name_valid("LPT9.FOO")&&!file_name_valid("COM1"));
     assert(file_name_equal("NOTE.TXT","note.txt")&&!file_name_equal("NOTE.TXT","OTHER.TXT"));
-    a=file_slot_open(&m);b=file_slot_open(&m);c=file_slot_open(&m);d=file_slot_open(&m);
-    assert(a&&b&&c&&d&&a!=b&&b!=c&&c!=d&&!file_slot_open(&m));
+    a=file_slot_open_mode(&m,0);b=file_slot_open_mode(&m,0);c=file_slot_open_mode(&m,0);d=file_slot_open_mode(&m,0);
+    assert(a&&b&&c&&d&&a!=b&&b!=c&&c!=d&&!file_slot_open_mode(&m,0));
     slot=file_slot_find(&m,a);assert(slot&&slot->pos==0);
     assert(file_slot_seek(&m,slot,512,0,&pos)&&pos==512&&file_slot_find(&m,b)->pos==0);
     assert(file_slot_seek(&m,slot,(U32)-7,2,&pos)&&pos==528);
@@ -31,9 +33,30 @@ int main(void)
     assert(!file_slot_seek(&m,slot,0x80000000u,2,&pos)&&slot->pos==535);
     assert(!file_slot_seek(&m,slot,0,3,&pos)&&slot->pos==535);
     file_slot_close(slot);assert(!file_slot_find(&m,a));
-    e=file_slot_open(&m);assert(e&&e!=a&&file_slot_find(&m,e)->pos==0);
+    e=file_slot_open_mode(&m,0);assert(e&&e!=a&&file_slot_find(&m,e)->pos==0);
     file_slot_close(file_slot_find(&m,e));m.next=FILE_TOKEN_LIMIT;
-    assert(!file_slot_open(&m));
+    assert(!file_slot_open_mode(&m,0));
+    a=file_slot_open_mode(&sharing,1);
+    assert(a&&!file_share_ok(&sharing,0)&&!file_share_ok(&sharing,1)&&
+           !file_slot_open_mode(&sharing,0)&&!file_slot_open_mode(&sharing,1));
+    file_slot_close(file_slot_find(&sharing,a));
+    b=file_slot_open_mode(&sharing,0);c=file_slot_open_mode(&sharing,0);
+    assert(b&&c&&b!=a&&c!=b&&file_share_ok(&sharing,0)&&!file_share_ok(&sharing,1));
+    assert(!file_slot_open_mode(&sharing,1));
+    file_slot_close(file_slot_find(&sharing,b));file_slot_close(file_slot_find(&sharing,c));
+    assert(file_slot_open_mode(&sharing,1)>c);
+    assert(file_modern_mode(args,&err)==FILE_MODERN_READ&&err==99);
+    args[2]=0;args[5]=0;assert(file_modern_mode(args,&err)==FILE_MODERN_READ&&err==99);
+    args[1]=4;assert(file_modern_mode(args,&err)==FILE_MODERN_APPEND);
+    args[1]=0x40000000uL;assert(!file_modern_mode(args,&err)&&err==5);
+    args[1]=0xc0000000uL;assert(!file_modern_mode(args,&err)&&err==5);
+    args[1]=0;assert(!file_modern_mode(args,&err)&&err==5);
+    args[1]=0x80000000uL;
+    for(i=1;i<=5u;++i)if(i!=3){args[4]=i;assert(!file_modern_mode(args,&err)&&err==87);}
+    args[4]=3;args[2]=2;assert(!file_modern_mode(args,&err)&&err==87);args[2]=1;
+    args[3]=1;assert(!file_modern_mode(args,&err)&&err==87);args[3]=0;
+    args[5]=0x04000000uL;assert(!file_modern_mode(args,&err)&&err==87);args[5]=0;
+    args[6]=1;assert(!file_modern_mode(args,&err)&&err==87);args[6]=0;
     assert(output_claim(&out)==FILE_OUTPUT_HANDLE&&!output_claim(&out));
     assert(output_query(&out,0,0,&pos)&&pos==0);
     assert(!output_accepts(&out,0)&&!output_accepts(&out,513));

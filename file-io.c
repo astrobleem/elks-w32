@@ -207,27 +207,35 @@ static int output_release(void)
            (unsigned long)output_state.size,remaining);
     return 1;
 }
+static const char *output_acquire(U32 address,unsigned modern,U32 *result,U32 *last_error)
+{
+    U8 name[FILE_NAME_CAP];
+    unsigned n,terminated;
+    U32 h;
+    *result=0xffffffffuL;
+    if(!w32_file_scan(address,name,sizeof name,&n,&terminated))
+        return modern?"invalid CreateFileA counted path":"invalid _lcreat counted path";
+    if(!terminated||!file_name_valid((const char *)name)){*last_error=123u;return 0;}
+    if(!output_authorized[0]||!file_name_equal((const char *)name,output_authorized)){
+        *last_error=5u;return 0;
+    }
+    if(output_state.claimed){*last_error=modern?(output_state.active?32u:5u):80u;return 0;}
+    if(!output_ready){*last_error=modern&&output_error==80u?5u:output_error;return 0;}
+    if(!output_still_valid()){*last_error=29u;return 0;}
+    h=output_claim(&output_state);
+    if(!h){*last_error=modern?5u:80u;return 0;}
+    *result=h;return 0;
+}
 static const char *legacy_output_api(unsigned api,U32 *a,U32 *result,U32 *last_error)
 {
     U8 buf[FILE_READ_CAP];
     struct stat st;
-    unsigned n,terminated;
+    unsigned n;
     int got,error;
-    U32 h;
     *result=0xffffffffuL;
     if(api==W32_FILE_CREATE){
         if(a[1]){*last_error=87u;return 0;}
-        if(!w32_file_scan(a[0],buf,FILE_NAME_CAP,&n,&terminated))return "invalid _lcreat counted path";
-        if(!terminated||!file_name_valid((const char *)buf)){*last_error=123u;return 0;}
-        if(!output_authorized[0]||!file_name_equal((const char *)buf,output_authorized)){
-            *last_error=5u;return 0;
-        }
-        if(output_state.claimed){*last_error=80u;return 0;}
-        if(!output_ready){*last_error=output_error;return 0;}
-        if(!output_still_valid()){*last_error=29u;return 0;}
-        h=output_claim(&output_state);
-        if(!h){*last_error=80u;return 0;}
-        *result=h;return 0;
+        return output_acquire(a[0],0,result,last_error);
     }
     if(!output_ready||!output_state.active){*last_error=6u;return 0;}
     if(api==W32_FILE_CLOSE){
@@ -280,27 +288,43 @@ int w32_files_release(void)
     if(!output_release())ok=0;
     return ok;
 }
+static const char *read_acquire(U32 address,unsigned modern,unsigned exclusive,U32 *result,U32 *last_error)
+{
+    U8 name[FILE_NAME_CAP];
+    unsigned n,terminated;
+    U32 h;
+    *result=0xffffffffuL;
+    if(!w32_file_scan(address,name,sizeof name,&n,&terminated))
+        return modern?"invalid CreateFileA counted path":"invalid _lopen counted path";
+    if(!terminated||!file_name_valid((const char *)name)){*last_error=123u;return 0;}
+    if(!file_authorized[0]||!file_name_equal((const char *)name,file_authorized)){
+        *last_error=5u;return 0;
+    }
+    if(!file_ready){*last_error=file_error;return 0;}
+    if(!file_still_valid()){*last_error=30u;return 0;}
+    if(!file_share_ok(&file_state,exclusive)){*last_error=32u;return 0;}
+    h=file_slot_open_mode(&file_state,exclusive);
+    if(!h){*last_error=4u;return 0;}
+    *result=h;return 0;
+}
+const char *w32_createfile_api(U32 *a,U32 *result,U32 *last_error)
+{
+    unsigned mode=file_modern_mode(a,last_error);
+    *result=0xffffffffuL;
+    if(mode==FILE_MODERN_READ)return read_acquire(a[0],1,a[2]==0,result,last_error);
+    if(mode==FILE_MODERN_APPEND)return output_acquire(a[0],1,result,last_error);
+    return 0;
+}
 static const char *legacy_read_api(unsigned api,U32 *a,U32 *result,U32 *last_error)
 {
     struct file_slot *slot;
-    U32 h;
     unsigned n,done;
     U8 buf[FILE_READ_CAP];
     int got;
     *result=0xffffffffuL; /* HFILE_ERROR / unsigned UINT error */
     if(api==W32_FILE_OPEN){
-        unsigned terminated;
         if(a[1]!=0u&&a[1]!=0x40u){*last_error=5u;return 0;}
-        if(!w32_file_scan(a[0],buf,FILE_NAME_CAP,&n,&terminated))return "invalid _lopen counted path";
-        if(!terminated||!file_name_valid((const char *)buf)){*last_error=123u;return 0;}
-        if(!file_authorized[0]||!file_name_equal((const char *)buf,file_authorized)){
-            *last_error=5u;return 0;
-        }
-        if(!file_ready){*last_error=file_error;return 0;}
-        if(!file_still_valid()){*last_error=30u;return 0;}
-        h=file_slot_open(&file_state);
-        if(!h){*last_error=4u;return 0;}
-        *result=h;return 0;
+        return read_acquire(a[0],0,0,result,last_error);
     }
     slot=file_slot_find(&file_state,a[0]);
     if(!file_ready||!slot){*last_error=6u;return 0;}

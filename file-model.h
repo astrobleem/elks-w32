@@ -6,7 +6,7 @@
 #define FILE_SIZE_CAP 32768uL
 #define FILE_TOKEN_BASE 0x61000000uL
 #define FILE_TOKEN_LIMIT 65535uL
-struct file_slot { U32 handle,pos; };
+struct file_slot { U32 handle,pos; unsigned exclusive; };
 struct file_model { struct file_slot slots[FILE_SLOT_CAP]; U32 size,next; };
 static unsigned file_fold(unsigned ch)
 {
@@ -52,18 +52,28 @@ static struct file_slot *file_slot_find(struct file_model *m,U32 handle)
     for(i=0;i<FILE_SLOT_CAP;++i)if(m->slots[i].handle==handle)return &m->slots[i];
     return 0;
 }
-static U32 file_slot_open(struct file_model *m)
+/* Only process-owned handles participate in this local share policy.
+   No native global locks or access beyond the existing delegated file. */
+static int file_share_ok(const struct file_model *m,unsigned exclusive)
 {
     unsigned i;
+    for(i=0;i<FILE_SLOT_CAP;++i)
+        if(m->slots[i].handle&&(exclusive||m->slots[i].exclusive))return 0;
+    return 1;
+}
+static U32 file_slot_open_mode(struct file_model *m,unsigned exclusive)
+{
+    unsigned i;
+    if(!file_share_ok(m,exclusive))return 0;
     for(i=0;i<FILE_SLOT_CAP;++i)if(!m->slots[i].handle)break;
     if(i==FILE_SLOT_CAP||m->next>=FILE_TOKEN_LIMIT)return 0;
     m->slots[i].handle=FILE_TOKEN_BASE+ ++m->next;
-    m->slots[i].pos=0;
+    m->slots[i].pos=0;m->slots[i].exclusive=exclusive!=0;
     return m->slots[i].handle;
 }
 static void file_slot_close(struct file_slot *slot)
 {
-    slot->handle=slot->pos=0;
+    slot->handle=slot->pos=0;slot->exclusive=0;
 }
 static int file_slot_seek(struct file_model *m,struct file_slot *slot,U32 offset,U32 origin,U32 *result)
 {
@@ -80,6 +90,18 @@ static int file_slot_seek(struct file_model *m,struct file_slot *slot,U32 offset
         base+=offset;
     }
     slot->pos=base;*result=base;return 1;
+}
+
+#define FILE_MODERN_READ 1u
+#define FILE_MODERN_APPEND 2u
+static unsigned file_modern_mode(const U32 *a,U32 *error)
+{
+    if(a[2]>1u||a[3]||a[4]!=3u||(a[5]&&a[5]!=0x80u)||a[6]){
+        *error=87u;return 0;
+    }
+    if(a[1]==0x80000000uL)return FILE_MODERN_READ; /* GENERIC_READ */
+    if(a[1]==4u)return FILE_MODERN_APPEND; /* FILE_APPEND_DATA only */
+    *error=5u;return 0;
 }
 
 /* Separate one-use append-only output handle. Never recycled or positioned
