@@ -15,6 +15,7 @@ static GR_CURSOR_ID ibeam_cursor,wait_cursor;
 #include "edit-geometry.h"
 #include "dialog-nx.h"
 #include "icon-io.h"
+#include "icon-paint.h"
 #include "drop-io.h"
 static const struct w32_icon *active_icon;
 static struct w32_menu *active_menu;
@@ -817,26 +818,14 @@ int w32_window_accept_drop(int accept){return w32_drop_accept(win,(unsigned)ww,a
 void w32_window_set_icon(const struct w32_icon *icon){active_icon=icon;}
 /* Classic AND/XOR is composed over our already-painted solid titlebar;
    identical-color runs avoid individual draw requests. */
-static unsigned long icon_rgb(unsigned i)
-{
-    unsigned v=active_icon->pixels[i];
-    return active_icon->palette[v&15u]^((v&0x80u)?0x00800000UL:0uL);
-}
 static void draw_title(void)
 {
-    unsigned x,y,end,n=(unsigned)strlen(caption),tw,th,limit=w32_drop_title_limit();
-    unsigned long rgb;
+    unsigned n=(unsigned)strlen(caption),tw,th,limit=w32_drop_title_limit();
     if(!active_icon){
         if(limit)while(n&&(!w32_gdi_text_size(0,caption,n,&tw,&th)||tw>limit-10u))--n;
         paint_text(win,8,5,caption,n,WHITE);return;
     }
-    for(y=0;y<W32_ICON_SIDE;++y)for(x=0;x<W32_ICON_SIDE;x=end){
-        rgb=icon_rgb(y*W32_ICON_SIDE+x);end=x+1u;
-        while(end<W32_ICON_SIDE&&icon_rgb(y*W32_ICON_SIDE+end)==rgb)++end;
-        if(rgb!=0x00800000UL){
-            paint_fill(win,5+x,3+y,end-x,1,GR_RGB(rgb&255u,(rgb>>8)&255u,(rgb>>16)&255u));
-        }
-    }
+    w32_icon_paint(win,gc,active_icon,5,3,1,0x00800000UL);
     while(n&&(!w32_gdi_text_size(0,caption,n,&tw,&th)||tw>(limit?limit-28u:(unsigned)(ww-50))))--n;
     if(n){paint_text(win,26,5,caption,n,WHITE);}
 }

@@ -26,7 +26,7 @@ Build the ELKS runner with the IA16 GNU toolchain, built ELKS libc and a matchin
 
 Set `IA16_CC` to the compiler path if `ia16-elf-gcc` is not on your PATH. Use the Nano-X server and client library from the same build; W32 does not bundle a server.
 
-The tested IA16 GCC 6.3.0 medium-model build is 146,184 bytes. Shared checked transfer and drawing helpers and separate owned-file metadata checks reclaimed 2,208 code-bank bytes before the file-drop addition. This build leaves 856 near plus 24 far bytes of code/relocation headroom. It uses the same ordinary stock ELKS/Nano-X execution model.
+The tested IA16 GCC 6.3.0 medium-model build is 144,592 bytes. Shared checked wire-buffer stores, delegated-file validation and read loops, and owned icon rendering reclaim another 1,576 usable code-bank bytes since the file-drop addition. This build leaves 1,416 near plus 1,040 far bytes of code/relocation headroom, retains the same API coverage and stock ELKS/Nano-X execution model, and maintains interpreter throughput in the same isolated guest CPU/checked-memory benchmark.
 
 Copy the resulting `w32elks` into `/bin/w32` in your ELKS installation and put the sample executables in `/root`. Boot ELKS and configure the Nano-X server for your system. For example, on the tested VGA setup with Nano-X installed at `/bin/nano-x`:
 

@@ -1,3 +1,4 @@
+#include "wire-store.h"
 /* Independent bounded logical/device mapping; all pointers passed here
  * are owned runtime state or checked guest copies, never guest addresses. */
 #include <stdint.h>
@@ -12,10 +13,7 @@ static U32 get32(const U8 *p)
 {
     return (U32)p[0]|((U32)p[1]<<8)|((U32)p[2]<<16)|((U32)p[3]<<24);
 }
-static void put32(U8 *p,U32 v)
-{
-    unsigned i;for(i=0;i<4u;++i){p[i]=(U8)v;v>>=8;}
-}
+
 void w32_map_reset(struct w32_gdi_map *m)
 {
     m->mode=MAP_TEXT;m->wx=m->wy=m->vx=m->vy=1;
@@ -93,7 +91,7 @@ const char *w32_map_api(struct w32_gdi_map *m,unsigned api,U32 *a,U32 *result)
         if(m->mode!=MAP_TEXT&&(!signed_extent(a[1])||!signed_extent(a[2])))return 0;
         if(a[3]){
             if(!w32_guest_span(a[3],8,1))return "invalid mapping SIZE output";
-            put32(buf,(U32)(int32_t)*x);put32(buf+4,(U32)(int32_t)*y);
+            w32_store_le32(buf,(U32)(int32_t)*x);w32_store_le32(buf+4,(U32)(int32_t)*y);
             if(!w32_guest_write(a[3],buf,8))return "invalid mapping SIZE output";
         }
         /* MM_TEXT ignores extent changes. */
@@ -107,7 +105,7 @@ const char *w32_map_api(struct w32_gdi_map *m,unsigned api,U32 *a,U32 *result)
     for(i=0;i<n;i+=8u){
         px=get32(buf+i);py=get32(buf+i+4u);
         if(!w32_map_point(m,&px,&py))return 0;
-        put32(buf+i,px);put32(buf+i+4u,py);
+        w32_store_le32(buf+i,px);w32_store_le32(buf+i+4u,py);
     }
     if(!w32_guest_write(a[1],buf,n))return "invalid LPtoDP POINT output";
     *result=1;return 0;

@@ -1,3 +1,4 @@
+#include "wire-store.h"
 /* Bounded OPENFILENAMEA copy-in/out with one exact guest capability.
  * The native modal widget returns only a selection decision, never a path. */
 #include <stdint.h>
@@ -30,7 +31,7 @@ typedef uint32_t U32;
 #define OFN_NODEREFERENCELINKS 0x100000UL
 #define OFN_SUPPORTED (OFN_READONLY|OFN_OVERWRITEPROMPT|OFN_HIDEREADONLY|OFN_NOCHANGEDIR|OFN_EXTENSIONDIFFERENT|OFN_PATHMUSTEXIST|OFN_FILEMUSTEXIST|OFN_CREATEPROMPT|OFN_NOREADONLYRETURN|OFN_NOTESTFILECREATE|OFN_NONETWORKBUTTON|OFN_NOLONGNAMES|OFN_EXPLORER|OFN_NODEREFERENCELINKS)
 static U32 rd32(const U8 *p){return (U32)p[0]|((U32)p[1]<<8)|((U32)p[2]<<16)|((U32)p[3]<<24);}
-static void wr32(U8 *p,U32 n){unsigned i;for(i=0;i<4u;++i,n>>=8)p[i]=(U8)n;}
+
 static unsigned fold(unsigned ch){return ch>='a'&&ch<='z'?ch-('a'-'A'):ch;}
 int w32_filepick_equal(const char *a,const char *b)
 {
@@ -193,8 +194,8 @@ const char *w32_filepick_api(unsigned save,U32 address,U32 owner,U32 *result)
     if(pick.extension[0]&&(!ext||!w32_filepick_equal(pick.name+ext,pick.extension)))flags|=OFN_EXTENSIONDIFFERENT;
     if(!w32_guest_write(filename,(U8*)pick.name,n+1u)||
        (titleptr&&!w32_guest_write(titleptr,(U8*)pick.name,n+1u)))return "invalid OPENFILENAME name output";
-    wr32(out,index);if(!w32_guest_write(address+24u,out,4))return "invalid OPENFILENAME filter output";
-    wr32(out,flags);wr32(out+4,(U32)ext<<16); /* zero nFileOffset for exact bare capability */
+    w32_store_le32(out,index);if(!w32_guest_write(address+24u,out,4))return "invalid OPENFILENAME filter output";
+    w32_store_le32(out,flags);w32_store_le32(out+4,(U32)ext<<16); /* zero nFileOffset for exact bare capability */
     if(!w32_guest_write(address+52u,out,8))return "invalid OPENFILENAME result output";
     *result=1;return 0;
 }

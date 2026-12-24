@@ -606,7 +606,7 @@ clkout.exe: clkout.o clock-imports.o
 clkro.exe: clkro.o clock-imports.o
 	$(LD) -mi386pe $(PEFLAGS) --subsystem console -o $@ $^
 
-filestatecheck: file-state-check.c file-model.h
+filestatecheck: file-state-check.c file-model.h wire-store.h
 	$(CC) $(CFLAGS) -o $@ $<
 file-imports.o: global-imports.S
 	$(CC) -m32 -DWITH_FILEIO -c -o $@ $<
@@ -842,7 +842,7 @@ dlgedit-resource.o: dialog-resource.S
 dlgedit.exe: dlgedit.o dlgedit-imports.o dlgedit-resource.o
 	$(LD) -mi386pe $(PEFLAGS) --subsystem windows -o $@ $^
 
-findcheck: find-check.c find-io.c find-io.h text-api.h
+findcheck: find-check.c find-io.c find-io.h text-api.h wire-store.h
 	$(CC) $(CFLAGS) -o $@ find-check.c find-io.c
 finddemo.o: finddemo.c win32.h
 	$(CC) $(I386) -fno-jump-tables -c -o $@ $<
@@ -851,7 +851,7 @@ finddemo-imports.o: menu-imports.S
 finddemo.exe: finddemo.o finddemo-imports.o menu-resource.o
 	$(LD) -mi386pe $(PEFLAGS) --subsystem windows -o $@ $^
 
-filepickcheck: filepick-check.c filepick-io.c filepick-io.h
+filepickcheck: filepick-check.c filepick-io.c filepick-io.h wire-store.h
 	$(CC) $(CFLAGS) -o $@ filepick-check.c filepick-io.c
 filedlg.o: filedlg.c win32.h
 	$(CC) $(I386) -fno-jump-tables -c -o $@ $<
@@ -899,7 +899,7 @@ cfcreate.exe: cfcreate.o cf-imports.o
 cfsolo.exe cfnone.exe cfbad.exe cfout.exe cffull.exe: %.exe: %.o cf-only-imports.o
 	$(LD) -mi386pe $(PEFLAGS) --subsystem console -o $@ $^
 
-mapcheck: gdi-map-check.c gdi-map.c gdi-map.h text-api.h
+mapcheck: gdi-map-check.c gdi-map.c gdi-map.h text-api.h wire-store.h
 	$(CC) $(CFLAGS) -o $@ gdi-map-check.c gdi-map.c
 mapdemo.o: mapdemo.c win32.h
 	$(CC) $(I386) -fno-jump-tables -c -o $@ $<

@@ -1,3 +1,4 @@
+#include "wire-store.h"
 /* Tiny delegated file capability models. No guest-controlled native path
    or descriptor; names are bare, strict ASCII 8.3 (case-insensitive match). */
 #define FILE_NAME_CAP 13u
@@ -154,11 +155,6 @@ static int find_close(struct find_model *m,U32 handle)
     if(!handle||m->handle!=handle)return 0;
     m->handle=0;return 1;
 }
-static void find_put32(unsigned char *p,U32 n)
-{
-    unsigned i;
-    for(i=0;i<4u;++i){p[i]=(unsigned char)n;n>>=8;}
-}
 /* Convert unsigned ELKS Unix seconds to UTC FILETIME, using only bounded
    32-bit limbs. The fixed base represents 1970-01-01 since 1601-01-01. */
 static void find_filetime(unsigned char *p,U32 seconds)
@@ -169,7 +165,7 @@ static void find_filetime(unsigned char *p,U32 seconds)
         if(m&1u){old=lo;lo+=plo;hi+=phi+(lo<old);}
         phi=(phi<<1)|(plo>>31);plo<<=1;m>>=1;
     }
-    find_put32(p,lo);find_put32(p+4,hi);
+    w32_store_le32(p,lo);w32_store_le32(p+4,hi);
 }
 /* Minix v1 doesn't separately persist birth and access times. Leave those
    fields zero; don't substitute inode change time or fabricated timestamps.
@@ -177,8 +173,8 @@ static void find_filetime(unsigned char *p,U32 seconds)
 static void find_data(unsigned char *p,const char *name,U32 size,U32 mtime,int writable)
 {
     memset(p,0,FIND_DATA_SIZE);
-    find_put32(p,writable?0x80uL:1uL);
+    w32_store_le32(p,writable?0x80uL:1uL);
     find_filetime(p+20,mtime);
-    find_put32(p+32,size);
+    w32_store_le32(p+32,size);
     memcpy(p+44,name,strlen(name)+1u);
 }

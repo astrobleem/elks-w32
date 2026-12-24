@@ -1,3 +1,4 @@
+#include "wire-store.h"
 /* Ordinary FINDREPLACEA checked translation; all writes stay inside the
  * exact two delegated guest spans. No native pointers or filesystem access. */
 #include "find-io.h"
@@ -12,7 +13,7 @@ static struct find_state {U32 address,owner,buffer,flags,message;unsigned cap;} 
 static U32 extended_error;
 static unsigned rd16(const U8 *p){return (unsigned)p[0]|((unsigned)p[1]<<8);}
 static U32 rd32(const U8 *p){return (U32)rd16(p)|((U32)rd16(p+2)<<16);}
-static void wr32(U8 *p,U32 n){unsigned i;for(i=0;i<4u;++i,n>>=8)p[i]=(U8)n;}
+
 static int read_structure(U32 address,U8 *b)
 {
     if(!address||!w32_guest_span(address,FIND_SIZE,0)||!w32_guest_span(address,FIND_SIZE,1)||
@@ -75,7 +76,7 @@ int w32_find_notify(const char *text,U32 options,U32 event)
     }
     if(n==state.cap){extended_error=W32_FIND_BUFFER;return 0;}
     if(event==W32_FR_FINDNEXT&&!n){extended_error=W32_FIND_INITIALIZATION;return 0;}
-    out[n]=0;wr32(b+12,(state.flags&CONTROL)|options|event);
+    out[n]=0;w32_store_le32(b+12,(state.flags&CONTROL)|options|event);
     if(!w32_guest_write(state.buffer,out,n+1u)||!w32_guest_write(state.address+12u,b+12,4u)){
         extended_error=W32_FIND_BUFFER;return 0;
     }

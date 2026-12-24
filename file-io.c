@@ -34,43 +34,58 @@ static struct profile_model profile_state;
 /* Zero is the deliberately absent/empty profile. A bad explicit
  * delegation is an error, never treated as a successful missing key. */
 static U32 profile_error;
+/* Validate the same private directory, same-device owned regular entry
+ * for every delegated capability. Distinguish a missing name from every
+ * other metadata refusal, preserving the callers' original error paths. */
+static __attribute__((noinline)) int checked_entry(const char *name,struct stat *entry)
+{
+    char path[sizeof FILE_DIR+FILE_NAME_CAP+1u];
+    struct stat dir;
+    if(!w32_file_directory(&dir))return 0;
+    strcpy(path,FILE_DIR "/");strcat(path,name);
+    if(lstat(path,entry)<0)return errno==ENOENT?-1:0;
+    return w32_file_regular(entry)&&entry->st_dev==dir.st_dev;
+}
+static __attribute__((noinline)) int exact_read(int fd,U8 *buf,unsigned n)
+{
+    unsigned done=0;
+    int got;
+    while(done<n){
+        got=read(fd,buf+done,n-done);
+        if(got<=0||(unsigned)got>n-done)return 0;
+        done+=(unsigned)got;
+    }
+    return 1;
+}
 /* The operator may supply only read-only descriptor 5 for this fixed
  * guest-system profile. The interpreter never opens a profile pathname. */
 static void profile_prepare(int enabled)
 {
     const char *opt=getenv("W32PROFILE");
-    struct stat dir,entry,fd,after;
-    unsigned n,done=0;
-    int got,accepted=0;
+    struct stat entry,fd,after;
+    unsigned n=0;
+    int found,accepted=0;
     if(!opt||!*opt)return;
     profile_error=5u;
     /* A designated descriptor is never inherited by Nano-X. */
     if(fcntl(PROFILE_FD,F_SETFD,FD_CLOEXEC)<0){close(PROFILE_FD);return;}
     if(!enabled)goto done;
     if(strcmp(opt,"WIN.INI")){profile_error=123u;goto done;}
-    if(!w32_file_directory(&dir))goto done;
-    if(lstat(FILE_DIR "/WIN.INI",&entry)<0){
-        if(errno==ENOENT)profile_error=2u;
-        goto done;
-    }
-    if(!w32_file_regular(&entry)||entry.st_dev!=dir.st_dev)goto done;
+    found=checked_entry("WIN.INI",&entry);
+    if(found<=0){if(found<0)profile_error=2u;goto done;}
     if((U32)entry.st_size>PROFILE_CAP){profile_error=223u;goto done;}
     if(!w32_read_descriptor(PROFILE_FD,&entry,&fd))goto done;
     n=(unsigned)fd.st_size;
     profile_error=30u;
     if(lseek(PROFILE_FD,0,SEEK_SET)!=0)goto done;
-    while(done<n){
-        got=read(PROFILE_FD,profile_source+done,n-done);
-        if(got<=0||(unsigned)got>n-done)goto done;
-        done+=(unsigned)got;
-    }
+    if(!exact_read(PROFILE_FD,profile_source,n))goto done;
     if(!w32_descriptor_matches(PROFILE_FD,&fd,&after))goto done;
     profile_error=13u;
     if(!profile_parse(&profile_state,profile_source,n))goto done;
     accepted=1;profile_error=0;
 done:
     if(close(PROFILE_FD)<0){profile_error=30u;accepted=0;}
-    if(accepted)printf("W32 PROFILE SNAPSHOT: %u verified bytes, descriptor closed\n",done);
+    if(accepted)printf("W32 PROFILE SNAPSHOT: %u verified bytes, descriptor closed\n",n);
 }
 const char *w32_profile_api(U32 *a,U32 *result,U32 *last_error)
 {
@@ -106,18 +121,16 @@ const char *w32_profile_api(U32 *a,U32 *result,U32 *last_error)
 static void file_prepare(void)
 {
     const char *name=getenv("W32FILE");
-    char path[sizeof FILE_DIR+FILE_NAME_CAP+1u];
-    struct stat dir,entry,fd;
+    struct stat entry,fd;
+    int found;
     if(!name||!*name)return;
     /* A designated descriptor must not reach a subsequently launched
        Nano-X child even when the name or capability metadata is rejected. */
     if(fcntl(FILE_FD,F_SETFD,FD_CLOEXEC)<0)return;
     if(!file_name_valid(name)){file_error=123u;return;}
     strcpy(file_authorized,name);
-    if(!w32_file_directory(&dir))return;
-    strcpy(path,FILE_DIR "/");strcat(path,name);
-    if(lstat(path,&entry)<0){if(errno==ENOENT)file_error=2u;return;}
-    if(!w32_file_regular(&entry)||entry.st_dev!=dir.st_dev)return;
+    found=checked_entry(name,&entry);
+    if(found<=0){if(found<0)file_error=2u;return;}
     if((U32)entry.st_size>FILE_SIZE_CAP){file_error=223u;return;}
     if(!w32_read_descriptor(FILE_FD,&entry,&fd))return;
     file_stat=fd;file_state.size=(U32)fd.st_size;file_ready=1;
@@ -138,17 +151,15 @@ static int output_flags_ok(void)
 static void output_prepare(void)
 {
     const char *name=getenv("W32OUT"),*input=getenv("W32FILE");
-    char path[sizeof FILE_DIR+FILE_NAME_CAP+1u];
-    struct stat dir,entry,fd;
+    struct stat entry,fd;
+    int found;
     if(!name||!*name)return;
     if(fcntl(OUTPUT_FD,F_SETFD,FD_CLOEXEC)<0)return;
     if(!file_name_valid(name)){output_error=123u;return;}
     strcpy(output_authorized,name);
     if(file_name_valid(input)&&file_name_equal(name,input))return;
-    if(!w32_file_directory(&dir))return;
-    strcpy(path,FILE_DIR "/");strcat(path,name);
-    if(lstat(path,&entry)<0){if(errno==ENOENT)output_error=2u;return;}
-    if(!w32_file_regular(&entry)||entry.st_dev!=dir.st_dev)return;
+    found=checked_entry(name,&entry);
+    if(found<=0){if(found<0)output_error=2u;return;}
     if(entry.st_size){output_error=80u;return;} /* Never truncate an existing nonempty file. */
     if(!output_flags_ok()||!w32_descriptor_matches(OUTPUT_FD,&entry,&fd))return;
     if(file_ready&&w32_file_same_object(&file_stat,&fd))return;
@@ -183,21 +194,33 @@ static int output_release(void)
            (unsigned long)output_state.size,remaining);
     return 1;
 }
-static const char *output_acquire(U32 address,unsigned modern,U32 *result,U32 *last_error)
+/* Counted path checking is identical for read, append and metadata.
+ * -1 means invalid guest storage; 0 is a valid call denied with the
+ * same Win32 error; 1 names only the existing delegated capability. */
+static __attribute__((noinline)) int checked_name(U32 address,const char *authorized,U32 *last_error)
 {
     U8 name[FILE_NAME_CAP];
     unsigned n,terminated;
+    if(!w32_file_scan(address,name,sizeof name,&n,&terminated))return -1;
+    if(!terminated||!file_name_valid((const char *)name)){*last_error=123u;return 0;}
+    if(!authorized[0]||!file_name_equal((const char *)name,authorized)){*last_error=5u;return 0;}
+    return 1;
+}
+static __attribute__((noinline)) const char *file_fail(U32 *last_error,unsigned code)
+{
+    *last_error=code;return 0;
+}
+static const char *output_acquire(U32 address,unsigned modern,U32 *result,U32 *last_error)
+{
+    int valid;
     U32 h;
     *result=0xffffffffuL;
-    if(!w32_file_scan(address,name,sizeof name,&n,&terminated))
-        return modern?"invalid CreateFileA counted path":"invalid _lcreat counted path";
-    if(!terminated||!file_name_valid((const char *)name)){*last_error=123u;return 0;}
-    if(!output_authorized[0]||!file_name_equal((const char *)name,output_authorized)){
-        *last_error=5u;return 0;
-    }
+    valid=checked_name(address,output_authorized,last_error);
+    if(valid<0)return modern?"invalid CreateFileA counted path":"invalid _lcreat counted path";
+    if(!valid)return 0;
     if(output_state.claimed){*last_error=modern?(output_state.active?32u:5u):80u;return 0;}
     if(!output_ready){*last_error=modern&&output_error==80u?5u:output_error;return 0;}
-    if(!output_still_valid()){*last_error=29u;return 0;}
+    if(!output_still_valid()){return file_fail(last_error,29u);}
     h=output_claim(&output_state);
     if(!h){*last_error=modern?5u:80u;return 0;}
     *result=h;return 0;
@@ -210,24 +233,24 @@ static const char *legacy_output_api(unsigned api,U32 *a,U32 *result,U32 *last_e
     int got,error;
     *result=0xffffffffuL;
     if(api==W32_FILE_CREATE){
-        if(a[1]){*last_error=87u;return 0;}
+        if(a[1]){return file_fail(last_error,87u);}
         return output_acquire(a[0],0,result,last_error);
     }
-    if(!output_ready||!output_state.active){*last_error=6u;return 0;}
+    if(!output_ready||!output_state.active){return file_fail(last_error,6u);}
     if(api==W32_FILE_CLOSE){
         output_close(&output_state);
-        if(!output_release()){*last_error=29u;return 0;}
+        if(!output_release()){return file_fail(last_error,29u);}
         *result=0;return 0;
     }
-    if(api==W32_FILE_READ){*last_error=5u;return 0;}
-    if(!output_still_valid()){output_state.failed=1;*last_error=29u;return 0;}
+    if(api==W32_FILE_READ){return file_fail(last_error,5u);}
+    if(!output_still_valid()){output_state.failed=1;return file_fail(last_error,29u);}
     if(api==W32_FILE_SEEK){
-        if(!output_query(&output_state,a[1],a[2],result))*last_error=87u;
+        if(!output_query(&output_state,a[1],a[2],result))return file_fail(last_error,87u);
         return 0;
     }
     /* Zero-byte _lwrite may truncate in legacy APIs; exclude it and all
        rewinds. The entire bounded source is copied before a native write. */
-    if(!output_accepts(&output_state,a[2])){*last_error=87u;return 0;}
+    if(!output_accepts(&output_state,a[2])){return file_fail(last_error,87u);}
     n=(unsigned)a[2];
     if(!w32_file_span(a[1],n,0)||!w32_file_read(a[1],buf,n))
         return "invalid _lwrite guest source";
@@ -241,7 +264,7 @@ static const char *legacy_output_api(unsigned api,U32 *a,U32 *result,U32 *last_e
     if(fstat(OUTPUT_FD,&st)<0||!w32_file_regular(&st)||!w32_file_same_object(&output_stat,&st)||
        (U32)st.st_size!=output_state.size+(unsigned)got||
        !output_commit(&output_state,n,(unsigned)got)){
-        output_state.failed=1;*last_error=29u;return 0;
+        output_state.failed=1;return file_fail(last_error,29u);
     }
     output_stat=st;*result=(unsigned)got;return 0;
 }
@@ -266,21 +289,17 @@ int w32_files_release(void)
 }
 static const char *read_acquire(U32 address,unsigned modern,unsigned exclusive,U32 *result,U32 *last_error)
 {
-    U8 name[FILE_NAME_CAP];
-    unsigned n,terminated;
+    int valid;
     U32 h;
     *result=0xffffffffuL;
-    if(!w32_file_scan(address,name,sizeof name,&n,&terminated))
-        return modern?"invalid CreateFileA counted path":"invalid _lopen counted path";
-    if(!terminated||!file_name_valid((const char *)name)){*last_error=123u;return 0;}
-    if(!file_authorized[0]||!file_name_equal((const char *)name,file_authorized)){
-        *last_error=5u;return 0;
-    }
+    valid=checked_name(address,file_authorized,last_error);
+    if(valid<0)return modern?"invalid CreateFileA counted path":"invalid _lopen counted path";
+    if(!valid)return 0;
     if(!file_ready){*last_error=file_error;return 0;}
-    if(!file_still_valid()){*last_error=30u;return 0;}
-    if(!file_share_ok(&file_state,exclusive)){*last_error=32u;return 0;}
+    if(!file_still_valid()){return file_fail(last_error,30u);}
+    if(!file_share_ok(&file_state,exclusive)){return file_fail(last_error,32u);}
     h=file_slot_open_mode(&file_state,exclusive);
-    if(!h){*last_error=4u;return 0;}
+    if(!h){return file_fail(last_error,4u);}
     *result=h;return 0;
 }
 const char *w32_createfile_api(U32 *a,U32 *result,U32 *last_error)
@@ -294,62 +313,55 @@ const char *w32_createfile_api(U32 *a,U32 *result,U32 *last_error)
 static const char *legacy_read_api(unsigned api,U32 *a,U32 *result,U32 *last_error)
 {
     struct file_slot *slot;
-    unsigned n,done;
+    unsigned n;
     U8 buf[FILE_READ_CAP];
-    int got;
     *result=0xffffffffuL; /* HFILE_ERROR / unsigned UINT error */
     if(api==W32_FILE_OPEN){
-        if(a[1]!=0u&&a[1]!=0x40u){*last_error=5u;return 0;}
+        if(a[1]!=0u&&a[1]!=0x40u){return file_fail(last_error,5u);}
         return read_acquire(a[0],0,0,result,last_error);
     }
     slot=file_slot_find(&file_state,a[0]);
-    if(!file_ready||!slot){*last_error=6u;return 0;}
+    if(!file_ready||!slot){return file_fail(last_error,6u);}
     if(api==W32_FILE_CLOSE){file_slot_close(slot);*result=0;return 0;}
-    if(api==W32_FILE_WRITE){*last_error=5u;return 0;}
-    if(!file_still_valid()){*last_error=30u;return 0;}
+    if(api==W32_FILE_WRITE){return file_fail(last_error,5u);}
+    if(!file_still_valid()){return file_fail(last_error,30u);}
     if(api==W32_FILE_SEEK){
-        if(!file_slot_seek(&file_state,slot,a[1],a[2],result))*last_error=87u;
+        if(!file_slot_seek(&file_state,slot,a[1],a[2],result))return file_fail(last_error,87u);
         return 0;
     }
-    if(a[2]>FILE_READ_CAP){*last_error=87u;return 0;}
+    if(a[2]>FILE_READ_CAP){return file_fail(last_error,87u);}
     if(!a[2]){*result=0;return 0;}
     n=(unsigned)a[2];
     if(!w32_file_span(a[1],n,1))return "invalid _lread guest destination";
     if((U32)n>file_state.size-slot->pos)n=(unsigned)(file_state.size-slot->pos);
     if(!n){*result=0;return 0;}
-    if(lseek(FILE_FD,(off_t)slot->pos,SEEK_SET)!=(off_t)slot->pos){*last_error=30u;return 0;}
+    if(lseek(FILE_FD,(off_t)slot->pos,SEEK_SET)!=(off_t)slot->pos){return file_fail(last_error,30u);}
     /* Only commit the exact bytes after a complete bounded native read. */
-    for(done=0;done<n;done+=(unsigned)got){
-        got=read(FILE_FD,buf+done,n-done);
-        if(got<=0||(unsigned)got>n-done){*last_error=30u;return 0;}
-    }
-    if(!file_still_valid()){*last_error=30u;return 0;}
+    if(!exact_read(FILE_FD,buf,n)){return file_fail(last_error,30u);}
+    if(!file_still_valid()){return file_fail(last_error,30u);}
     if(!w32_file_write(a[1],buf,n))return "invalid _lread guest destination";
     slot->pos+=n;*result=n;return 0;
 }
 
 static const char *file_find_api(unsigned api,U32 *a,U32 *result,U32 *last_error)
 {
-    U8 name[FILE_NAME_CAP],data[FIND_DATA_SIZE];
-    unsigned n,terminated;
+    U8 data[FIND_DATA_SIZE];
+    int valid;
     struct stat st;
     if(api==W32_FILE_FIND_CLOSE){
         *result=find_close(&find_state,a[0]);
-        if(!*result)*last_error=6u;
+        if(!*result)return file_fail(last_error,6u);
         return 0;
     }
     *result=0xffffffffuL;
-    if(!w32_file_scan(a[0],name,FILE_NAME_CAP,&n,&terminated))
-        return "invalid FindFirstFileA counted name";
-    if(!terminated||!file_name_valid((const char *)name)){*last_error=123u;return 0;}
-    if(!file_authorized[0]||!file_name_equal((const char *)name,file_authorized)){
-        *last_error=5u;return 0;
-    }
+    valid=checked_name(a[0],file_authorized,last_error);
+    if(valid<0)return "invalid FindFirstFileA counted name";
+    if(!valid)return 0;
     if(!file_ready){*last_error=file_error;return 0;}
     if(!w32_descriptor_matches(FILE_FD,&file_stat,&st)){
-        *last_error=30u;return 0;
+        return file_fail(last_error,30u);
     }
-    if(!find_available(&find_state)){*last_error=4u;return 0;}
+    if(!find_available(&find_state)){return file_fail(last_error,4u);}
     if(!w32_file_span(a[1],FIND_DATA_SIZE,1))return "invalid FindFirstFileA guest destination";
     find_data(data,file_authorized,(U32)st.st_size,(U32)st.st_mtime,(st.st_mode&S_IWUSR)!=0);
     if(!w32_file_write(a[1],data,FIND_DATA_SIZE))return "invalid FindFirstFileA guest destination";

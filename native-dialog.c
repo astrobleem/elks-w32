@@ -9,6 +9,7 @@
 #include "find-io.h"
 #include "filepick-io.h"
 #include "about-io.h"
+#include "icon-paint.h"
 #include "resource-io.h"
 #include "window-nx.h"
 #include "edit-nx.h"
@@ -44,13 +45,14 @@ static uint8_t font_width[95];
 static struct dlg_rect { unsigned x,y,w,h; } childrect[W32_DLG_ITEMS];
 static uint8_t resource_blob[W32_DLG_RESOURCE_MAX];
 static __attribute__((noinline)) unsigned scale(unsigned n,unsigned base,unsigned div){return (unsigned)(((uint32_t)n*base+div/2u)/div);}
+static __attribute__((noinline)) void dlg_color(GR_COLOR c){GrSetGCForeground(gc,c);}
 static __attribute__((noinline)) void fill(GR_WINDOW_ID w,unsigned x,unsigned y,unsigned width,unsigned height,GR_COLOR color)
 {
-    GrSetGCForeground(gc,color);GrFillRect(w,gc,(int)x,(int)y,(int)width,(int)height);
+    dlg_color(color);GrFillRect(w,gc,(int)x,(int)y,(int)width,(int)height);
 }
 static __attribute__((noinline)) void txt(GR_WINDOW_ID w,unsigned x,unsigned y,const char *s,GR_COLOR color)
 {
-    GrSetGCForeground(gc,color);GrText(w,gc,(int)x,(int)y,(void*)s,(int)strlen(s),GR_TFASCII|GR_TFTOP);
+    dlg_color(color);GrText(w,gc,(int)x,(int)y,(void*)s,(int)strlen(s),GR_TFASCII|GR_TFTOP);
 }
 static __attribute__((noinline)) int metrics(const char *s,unsigned *width,unsigned *height)
 {
@@ -62,7 +64,7 @@ static __attribute__((noinline)) int metrics(const char *s,unsigned *width,unsig
 static void draw_frame(void)
 {
     fill(dialog,0,0,outerw,outerh,DLG_COLOR);
-    GrSetGCForeground(gc,BLACK);GrRect(dialog,gc,0,0,(int)outerw,(int)outerh);
+    dlg_color(BLACK);GrRect(dialog,gc,0,0,(int)outerw,(int)outerh);
     fill(dialog,2,2,outerw-4u,19u,GR_RGB(0,0,128));
     txt(dialog,8,5,model.title,WHITE);
     fill(dialog,outerw-20u,3,16,16,DLG_COLOR);
@@ -101,12 +103,13 @@ static void entry_scrolled(unsigned max)
 }
 static int draw_entry(unsigned i)
 {
+    GR_WINDOW_ID wid=child[i];
     struct dlg_rect *r=&childrect[i];
     unsigned x=3u,k,n,end,selected,used=0,first=dedit_first(&entry),last=dedit_last(&entry),y=(r->h-baseh)/2u,max=r->w-6u;
-    int focus=GrGetFocus()==child[i];
+    int focus=GrGetFocus()==wid;
     char run[DEDIT_CAP];
-    fill(child[i],0,0,r->w,r->h,WHITE);
-    GrSetGCForeground(gc,BLACK);GrRect(child[i],gc,0,0,(int)r->w,(int)r->h);
+    fill(wid,0,0,r->w,r->h,WHITE);
+    dlg_color(BLACK);GrRect(wid,gc,0,0,(int)r->w,(int)r->h);
     entry_scrolled(max);
     end=entry.first;
     while(end<entry.len){
@@ -119,13 +122,13 @@ static int draw_entry(unsigned i)
         n=k+1u;
         while(n<end&&selected==(unsigned)(focus&&n>=first&&n<last))++n;
         memcpy(run,entry.text+k,n-k);run[n-k]=0;
-        if(selected)fill(child[i],x,y,entry_width(k,n),baseh,GR_RGB(0,0,128));
-        txt(child[i],x,y,run,selected?WHITE:BLACK);
+        if(selected)fill(wid,x,y,entry_width(k,n),baseh,GR_RGB(0,0,128));
+        txt(wid,x,y,run,selected?WHITE:BLACK);
         x+=entry_width(k,n);k=n;
     }
     if(focus&&first==last){
         x=3u+entry_width(entry.first,entry.caret);
-        GrSetGCForeground(gc,BLACK);GrLine(child[i],gc,(int)x,(int)y,(int)x,(int)(y+baseh-1u));
+        dlg_color(BLACK);GrLine(wid,gc,(int)x,(int)y,(int)x,(int)(y+baseh-1u));
     }
     return 1;
 }
@@ -147,25 +150,26 @@ static void find_toggle(unsigned i)
 }
 static int draw_option(unsigned i,unsigned tw,unsigned th)
 {
+    GR_WINDOW_ID wid=child[i];
     struct dlg_rect *r=&childrect[i];struct w32_dialog_item *c=&model.item[i];
     unsigned y=(r->h-12u)/2u,ty=(r->h-th)/2u,k;
     GR_COLOR mark=control_disabled[i]?GR_RGB(128,128,128):BLACK;
     if(c->kind==FIND_RADIO){
-        GrSetGCForeground(gc,WHITE);GrFillEllipse(child[i],gc,7,(int)y+6,6,6);
-        GrSetGCForeground(gc,mark);GrEllipse(child[i],gc,7,(int)y+6,6,6);
-        if(find_checked(c->id))GrFillEllipse(child[i],gc,7,(int)y+6,2,2);
+        dlg_color(WHITE);GrFillEllipse(wid,gc,7,(int)y+6,6,6);
+        dlg_color(mark);GrEllipse(wid,gc,7,(int)y+6,6,6);
+        if(find_checked(c->id))GrFillEllipse(wid,gc,7,(int)y+6,2,2);
     }else{
-        fill(child[i],1,y,12,12,WHITE);
-        GrSetGCForeground(gc,mark);GrRect(child[i],gc,1,(int)y,12,12);
+        fill(wid,1,y,12,12,WHITE);
+        dlg_color(mark);GrRect(wid,gc,1,(int)y,12,12);
         if(find_checked(c->id)){
-            GrLine(child[i],gc,3,(int)y+6,6,(int)y+9);
-            GrLine(child[i],gc,6,(int)y+9,11,(int)y+2);
+            GrLine(wid,gc,3,(int)y+6,6,(int)y+9);
+            GrLine(wid,gc,6,(int)y+9,11,(int)y+2);
         }
     }
-    txt(child[i],17,ty,c->text,mark);
-    if(!control_disabled[i]&&GrGetFocus()==child[i]){
-        GrSetGCForeground(gc,BLACK);
-        for(k=16;k<18u+tw;k+=2u){GrPoint(child[i],gc,(int)k,(int)ty);GrPoint(child[i],gc,(int)k,(int)(ty+th-1u));}
+    txt(wid,17,ty,c->text,mark);
+    if(!control_disabled[i]&&GrGetFocus()==wid){
+        dlg_color(BLACK);
+        for(k=16;k<18u+tw;k+=2u){GrPoint(wid,gc,(int)k,(int)ty);GrPoint(wid,gc,(int)k,(int)(ty+th-1u));}
     }
     return 1;
 }
@@ -173,64 +177,55 @@ static __attribute__((noinline)) int passive(unsigned i)
 {
     return model.item[i].kind==W32_DLG_STATIC||model.item[i].kind==ABOUT_ICON;
 }
-static uint32_t about_rgb(unsigned i)
-{
-    unsigned v=about_icon->pixels[i];
-    return about_icon->palette[v&15u]^((v&0x80u)?0x00c0c0c0UL:0uL);
-}
 static int draw_about_icon(unsigned i)
 {
+    GR_WINDOW_ID wid=child[i];
     struct dlg_rect *r=&childrect[i];
-    unsigned x,y,end,k=r->h<32u||r->w<32u?1u:2u;
+    unsigned k=r->h<32u||r->w<32u?1u:2u;
     unsigned left=(r->w-k*16u)/2u,top=(r->h-k*16u)/2u;
-    uint32_t rgb;
     if(!about_icon){
-        fill(child[i],left,top,16u*k,16u*k,GR_RGB(0,0,128));
-        txt(child[i],left+(16u*k-12u)/2u,top+(16u*k-baseh)/2u,"32",WHITE);
+        fill(wid,left,top,16u*k,16u*k,GR_RGB(0,0,128));
+        txt(wid,left+(16u*k-12u)/2u,top+(16u*k-baseh)/2u,"32",WHITE);
         return 1;
     }
-    for(y=0;y<16u;++y)for(x=0;x<16u;x=end){
-        rgb=about_rgb(y*16u+x);end=x+1u;
-        while(end<16u&&about_rgb(y*16u+end)==rgb)++end;
-        if(rgb!=0x00c0c0c0UL)fill(child[i],left+k*x,top+k*y,k*(end-x),k,
-                             GR_RGB(rgb&255u,(rgb>>8)&255u,(rgb>>16)&255u));
-    }
+    w32_icon_paint(wid,gc,about_icon,left,top,k,0x00c0c0c0UL);
     return 1;
 }
 static int draw_child(unsigned i)
 {
+    GR_WINDOW_ID wid=child[i];
     struct dlg_rect *r=&childrect[i];
     struct w32_dialog_item *c=&model.item[i];
     unsigned tw,th,k;
     if(c->kind==W32_DLG_EDIT)return draw_entry(i);
-    if(c->kind==ABOUT_ICON){fill(child[i],0,0,r->w,r->h,DLG_COLOR);return draw_about_icon(i);}
+    if(c->kind==ABOUT_ICON){fill(wid,0,0,r->w,r->h,DLG_COLOR);return draw_about_icon(i);}
     if(!metrics(c->text,&tw,&th))return 0;
-    fill(child[i],0,0,r->w,r->h,DLG_COLOR);
+    fill(wid,0,0,r->w,r->h,DLG_COLOR);
     if(c->kind==W32_DLG_STATIC){
-        txt(child[i],0,0,c->text,BLACK);
+        txt(wid,0,0,c->text,BLACK);
     }else if(c->kind==FIND_CHECK||c->kind==FIND_RADIO){
         return draw_option(i,tw,th);
     }else if(c->kind==FILE_CHOICE){
         int match=w32_filepick_matches(&file_pick,entry.text);
-        fill(child[i],0,0,r->w,r->h,WHITE);GrSetGCForeground(gc,BLACK);GrRect(child[i],gc,0,0,(int)r->w,(int)r->h);
-        if(match)fill(child[i],2,2,r->w-4u,r->h-4u,GR_RGB(0,0,128));
-        txt(child[i],4,(r->h-th)/2u,c->text,match?WHITE:BLACK);
+        fill(wid,0,0,r->w,r->h,WHITE);dlg_color(BLACK);GrRect(wid,gc,0,0,(int)r->w,(int)r->h);
+        if(match)fill(wid,2,2,r->w-4u,r->h-4u,GR_RGB(0,0,128));
+        txt(wid,4,(r->h-th)/2u,c->text,match?WHITE:BLACK);
     }else{
         GR_COLOR mark=control_disabled[i]?GR_RGB(128,128,128):BLACK;
-        GrSetGCForeground(gc,mark);
-        GrRect(child[i],gc,0,0,(int)r->w,(int)r->h);
-        if(i==effective_default())GrRect(child[i],gc,1,1,(int)r->w-2,(int)r->h-2);
-        GrSetGCForeground(gc,WHITE);
-        GrLine(child[i],gc,2,2,(int)r->w-3,2);
-        GrLine(child[i],gc,2,2,2,(int)r->h-3);
-        txt(child[i],(r->w-tw)/2u,(r->h-th)/2u,c->text,mark);
-        if(!control_disabled[i]&&GrGetFocus()==child[i]){
-            GrSetGCForeground(gc,BLACK);
+        dlg_color(mark);
+        GrRect(wid,gc,0,0,(int)r->w,(int)r->h);
+        if(i==effective_default())GrRect(wid,gc,1,1,(int)r->w-2,(int)r->h-2);
+        dlg_color(WHITE);
+        GrLine(wid,gc,2,2,(int)r->w-3,2);
+        GrLine(wid,gc,2,2,2,(int)r->h-3);
+        txt(wid,(r->w-tw)/2u,(r->h-th)/2u,c->text,mark);
+        if(!control_disabled[i]&&GrGetFocus()==wid){
+            dlg_color(BLACK);
             for(k=4;k+4u<r->w;k+=2u){
-                GrPoint(child[i],gc,(int)k,4);GrPoint(child[i],gc,(int)k,(int)r->h-5);
+                GrPoint(wid,gc,(int)k,4);GrPoint(wid,gc,(int)k,(int)r->h-5);
             }
             for(k=4;k+4u<r->h;k+=2u){
-                GrPoint(child[i],gc,4,(int)k);GrPoint(child[i],gc,(int)r->w-5,(int)k);
+                GrPoint(wid,gc,4,(int)k);GrPoint(wid,gc,(int)r->w-5,(int)k);
             }
         }
     }

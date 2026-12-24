@@ -6,6 +6,7 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
+#include "wire-store.h"
 
 typedef uint8_t U8;
 typedef uint16_t U16;
@@ -291,8 +292,7 @@ static U32 r32(const U8 *p)
 }
 static void w32(U8 *p, U32 x)
 {
-    unsigned i;
-    for (i = 0; i < 4; ++i, x >>= 8) p[i] = (U8)x;
+    w32_store_le32(p,x);
 }
 /* One exact range predicate, inlined only in the frequently used
  * interpreter storage path. Cold API/loader calls share the out-of-line
@@ -1491,6 +1491,14 @@ dialog_edit_message:
 #ifdef W32_WIDE_GUI
     const int shown_main=live_main&&visible&&!iconic;
 #endif
+    const int owned_main=live_main&&is_main;
+#ifdef W32_WIDE_GUI
+    const int owned_edit=edit_live&&is_edit;
+    const int owned_shown=shown_main&&is_main;
+#endif
+    /* A normalized argument cannot be reassigned within a case. These
+       are pure ownership checks against the current runtime state. */
+    d=lookup_dc(a[0]);
     switch (api) {
 #ifdef W32_WIDE_GUI
     case API_TABTEXT:
@@ -1503,7 +1511,6 @@ dialog_edit_message:
     case API_SETWINDOWEXT:
     case API_SETVIEWPORTEXT:
     case API_LPTODP:
-        d=lookup_dc(a[0]);
         return w32_map_api(d?&d->map:0,api-API_SETMAPMODE,a,&c->r[0]);
     case API_CREATEFONT:
         return w32_font_create(a,&c->r[0]);
@@ -1511,7 +1518,6 @@ dialog_edit_message:
         /* Both resident raster profiles map to the existing ANSI TEXTMETRIC
            convention, with only printable ASCII actually implemented. */
         c->r[0]=1; /* DEFAULT_CHARSET on failure */
-        d=lookup_dc(a[0]);
 #ifdef W32_NANOX
         if(d&&w32_gdi_text_metrics(font_kind(d->font),&fm))c->r[0]=0;
 #endif
@@ -1570,7 +1576,7 @@ dialog_edit_message:
         c->r[0]=0;
         /* The owned parent remains live through WM_NCDESTROY. A closed
            child or parent is invalid; no lookup outside these two handles. */
-        if(!window_live||(!is_main&&(!is_edit||!edit_live))){
+        if(!window_live||(!is_main&&!owned_edit)){
             local_last_error=1400;return 0;
         }
         if(a[1]!=0xffffffebuL){local_last_error=50;return 0;} /* GWL_USERDATA only */
@@ -1588,7 +1594,7 @@ dialog_edit_message:
         return 0;
     case API_TRANSLATEACCEL:
         c->r[0]=0;
-        if(!w32_accel_known(a[1])||!shown_main||!is_main)return 0;
+        if(!w32_accel_known(a[1])||!owned_shown)return 0;
         p=GUI_IN(a[2],28);
         if(!p||!dispatchable||c->depth||r32(p)!=last_hwnd||r32(p+4)!=last_msg||
            r32(p+8)!=last_wp||r32(p+12)!=last_lp)return "invalid TranslateAcceleratorA message";
@@ -1601,14 +1607,14 @@ dialog_edit_message:
         return start_callback(c,CB_ACCEL,WM_COMMAND,0x10000uL+n,0)?0:"cannot dispatch accelerator command";
     case API_GETTEXT:
         c->r[0]=0;
-        if(!edit_live||!is_edit||!a[2]||a[2]>0x7fffffffuL)return 0;
+        if(!owned_edit||!a[2]||a[2]>0x7fffffffuL)return 0;
         n=edit.len;
         if((U32)n>=a[2])n=(unsigned)(a[2]-1uL);
         p=GUI_OUT(a[1],n+1u);if(!p)return "invalid GetWindowTextA output";
         memcpy(p,edit.text,n);p[n]=0;GUI_COMMIT(a[1],n+1u);c->r[0]=n;return 0;
     case API_SETTEXT:
         c->r[0]=0;
-        if(!edit_live||!is_edit)return 0;
+        if(!owned_edit)return 0;
         wire[0]=0;
         if(a[1]&&!w32_guest_ansi(a[1],(char *)wire,sizeof wire))return 0;
         if(!edit_replace((const char *)wire))return 0;
@@ -1617,7 +1623,7 @@ dialog_edit_message:
         w32_edit_redraw();c->r[0]=1;return 0;
     case API_OPENCLIP:
         c->r[0]=0;
-        if(a[0]&&(!live_main||(!is_main&&(!is_edit||!edit_live)))){
+        if(a[0]&&(!live_main||(!is_main&&!owned_edit))){
             local_last_error=1400;return 0;
         }
         c->r[0]=clipboard_open()!=0;
@@ -1633,7 +1639,7 @@ dialog_edit_message:
         /* Only an interpreter-owned EDIT control and a bounded, synchronous
            message set. Never forward a guest HWND or message to a host OS. */
         c->r[0]=0;
-        if(!edit_live||!is_edit||!live_main)
+        if(!owned_edit||!live_main)
             return "SendMessageA requires the live owned EDIT";
         switch(a[1]) {
         case 0x000cu: /* WM_SETTEXT */
@@ -1801,9 +1807,9 @@ dialog_edit_message:
             return 0;
         }
         if(modal_active)return 0;
-        if(edit_live&&is_edit&&!edit.enabled){local_last_error=87;return 0;}
+        if(owned_edit&&!edit.enabled){local_last_error=87;return 0;}
         if(!shown_main||
-           (!is_main&&(!is_edit||!edit_live)))return 0;
+           (!is_main&&!owned_edit))return 0;
         n=w32_window_focus();
         if(w32_window_set_focus((unsigned)a[0]))c->r[0]=n;
         return 0;
@@ -1814,11 +1820,11 @@ dialog_edit_message:
         else if(is_main&&edit_live&&a[1]==edit.id)c->r[0]=EDIT_HWND;
         return 0;
     case API_GETID:
-        c->r[0]=edit_live&&is_edit?edit.id:w32_dialog_control_id(a[0]);
+        c->r[0]=owned_edit?edit.id:w32_dialog_control_id(a[0]);
         return 0;
     case API_GETSYSMENU:
         c->r[0]=0;
-        if(!live_main||!is_main)return 0;
+        if(!owned_main)return 0;
         c->r[0]=sysmenu_get(a[1]!=0);
         if(a[1])w32_window_close_enabled(1);
         return 0;
@@ -1982,7 +1988,7 @@ dialog_edit_message:
             return 0;
         }
 #endif
-        if(!window_live||!is_main||destroying||painting||common_live||
+        if(!owned_main||painting||common_live||
            (a[1]!=5&&a[1]!=6&&a[1]!=9))return "unsupported ShowWindow";
         i=visible;c->r[0]=i;
         if(a[1]==6) {
@@ -2032,7 +2038,7 @@ dialog_edit_message:
         c->r[0]=regmsg_register((const char *)wire,&local_last_error);return 0;
     case API_POSTMESSAGE:
         c->r[0]=0;
-        if(!live_main||!is_main){local_last_error=1400;return 0;}
+        if(!owned_main){local_last_error=1400;return 0;}
         if(!post_allowed(a[1],a[2],a[3])){local_last_error=87;return 0;}
         if(!post_push(&posts,a[1],a[2],a[3])){local_last_error=1816;return 0;}
         c->r[0]=1;return 0;
@@ -2149,7 +2155,7 @@ dialog_edit_message:
 #ifdef W32_WIDE_GUI
         if(modal_active)return 0;
 #endif
-        if(!window_live||!is_main||destroying||painting||common_live)return 0;
+        if(!owned_main||painting||common_live)return 0;
         c->r[0]=1;
         if(!visible||iconic)return 0;
         next_paint_erase=paint_erase||initial_invalid;
@@ -2246,7 +2252,7 @@ dialog_edit_message:
             display_dc_live=1;reset_dc(&display_dc);
             c->r[0]=DISPLAY_DC;return 0;
         }
-        if(!window_live||!is_main||destroying||painting||common_live)return 0;
+        if(!owned_main||painting||common_live)return 0;
         common_live=1;reset_dc(&screen_dc);c->r[0]=COMMON_DC;
         return 0;
     case API_RELEASEDC:
@@ -2262,7 +2268,7 @@ dialog_edit_message:
 #ifdef W32_WIDE_GUI
     case API_ENABLEWINDOW:
         c->r[0]=0;
-        if(live_main&&is_main){local_last_error=50;return 0;}
+        if(owned_main){local_last_error=50;return 0;}
         if(!window_live||!edit_live||destroying||!is_edit){local_last_error=1400;return 0;}
         n=!edit.enabled;pen=w32_edit_enable(a[1]!=0);
         if(pen<0)return "Nano-X EDIT enable rollback could not be verified";
@@ -2286,13 +2292,13 @@ dialog_edit_message:
         if(pen<0)return "Nano-X EDIT move rollback or focus could not be verified";
         c->r[0]=(unsigned)pen;return 0;
     case API_LASTPOPUP:
-        c->r[0]=live_main&&(is_main||(edit_live&&is_edit)||
+        c->r[0]=live_main&&(is_main||owned_edit||
                           (w32_dialog_handle()&&a[0]==w32_dialog_handle()))?a[0]:0;
         if(c->r[0]==HWND_ONE&&w32_dialog_visible())c->r[0]=w32_dialog_handle();
         return 0;
     case API_DRAGACCEPT:
         c->r[0]=0;
-        if(!live_main||!is_main){local_last_error=1400;return 0;}
+        if(!owned_main){local_last_error=1400;return 0;}
         if(!w32_window_accept_drop(a[1]!=0))local_last_error=8;
         return 0;
     case API_DRAGQUERY:
@@ -2311,7 +2317,7 @@ dialog_edit_message:
     case API_SCREENTOCLIENT:
     case API_CHILDFROMPOINT:
         c->r[0]=0;
-        if(!live_main||(!is_main&&(!is_edit||!edit_live))||
+        if(!live_main||(!is_main&&!owned_edit)||
            !w32_window_geometry((unsigned)a[0],&g))return 0;
         if(api==API_SCREENTOCLIENT){
             p=GUI_IN(a[1],8);if(!p)return "invalid ScreenToClient POINT";
@@ -2340,7 +2346,7 @@ dialog_edit_message:
     case API_CLIENTRECT:
         c->r[0]=0;
 #ifdef W32_WIDE_GUI
-        if(edit_live&&is_edit) {
+        if(owned_edit) {
             p=GUI_OUT(a[1],16);if(!p)return "invalid EDIT client RECT";
             w32(p,0);w32(p+4,0);w32(p+8,edit.width-2u);w32(p+12,edit.height-2u);
             GUI_COMMIT(a[1],16);c->r[0]=1;return 0;
@@ -2354,21 +2360,18 @@ dialog_edit_message:
     case API_TEXTCOLOR:
     case API_BKCOLOR:
         c->r[0]=CLR_INVALID;
-        d=lookup_dc(a[0]);
         if (!d || a[1]>0xffffffuL) return 0;
         if (api==API_TEXTCOLOR) { c->r[0]=d->text_color;d->text_color=a[1]; }
         else { c->r[0]=d->bk_color;d->bk_color=a[1]; }
         return 0;
     case API_BKMODE:
         c->r[0]=0;
-        d=lookup_dc(a[0]);
         if (!d || (a[1]!=OPAQUE&&a[1]!=TRANSPARENT)) return 0;
         c->r[0]=d->bk_mode;d->bk_mode=(unsigned)a[1];return 0;
     case API_TEXTOUT:
     case API_EXTTEXTOUT:
     case API_TEXTSIZE:
         c->r[0]=0;
-        d=lookup_dc(a[0]);
         if (!d||!DC_IDENTITY(d)) return 0;
         if (api==API_TEXTSIZE) {
             if (!a[2] || a[2]>=sizeof buf) return 0;
@@ -2418,7 +2421,6 @@ dialog_edit_message:
         c->r[0]=1;return 0;
     case API_TEXTMETRICS:
         c->r[0]=0;
-        d=lookup_dc(a[0]);
         if (!d||!DC_IDENTITY(d)) return 0;
         p=GUI_OUT(a[1],56);
         if (!p) return "invalid GetTextMetricsA TEXTMETRIC";
@@ -2435,7 +2437,6 @@ dialog_edit_message:
         return 0;
     case API_DEVCAPS:
         c->r[0]=0;
-        d=lookup_dc(a[0]);
         if (!d) return 0;
 #ifdef W32_NANOX
         if (a[1]<=65535uL)c->r[0]=w32_gdi_caps((unsigned)a[1]);
@@ -2521,7 +2522,7 @@ dialog_edit_message:
         c->r[0]=0;
         /* One screen-compatible DC; default stock monochrome bitmap is
          * represented only as a selectable restore handle. */
-        if (lookup_dc(a[0])!=&screen_dc || memdc_live) return 0;
+        if (d!=&screen_dc || memdc_live) return 0;
         memdc_live=1; selected_bitmap=BMP_STOCK;
         reset_dc(&memory_dc);c->r[0]=MEMDC_ONE;
         return 0;
@@ -2529,7 +2530,7 @@ dialog_edit_message:
         c->r[0]=0;
         /* A screen-compatible color bitmap, not a memory DC's monochrome
          * default. Keep the allocation small on target. */
-        if (lookup_dc(a[0])!=&screen_dc || bitmap_live ||
+        if (d!=&screen_dc || bitmap_live ||
             !a[1] || !a[2] || a[1]>BMP_LIMIT || a[2]>BMP_LIMIT) return 0;
 #ifdef W32_NANOX
         if (!w32_bitmap_create((int)a[1],(int)a[2])) return 0;
@@ -2551,7 +2552,6 @@ dialog_edit_message:
         bitmap_mono=bitmap_live=1;c->r[0]=BMP_ONE;return 0;
     case API_SELECT:
         c->r[0]=0;
-        d=lookup_dc(a[0]);
         if (!d) return 0;
         pen=font_kind(a[1]);
         if (pen>=0) {
@@ -2579,7 +2579,7 @@ dialog_edit_message:
         c->r[0]=0;
         /* Unscaled memory-to-screen SRCCOPY; selected mono DDB also
            supports indexed SRCINVERT with destination color expansion. */
-        if (lookup_dc(a[0])!=&screen_dc || a[5]!=MEMDC_ONE ||
+        if (d!=&screen_dc || a[5]!=MEMDC_ONE ||
             !DC_IDENTITY(&screen_dc)||!DC_IDENTITY(&memory_dc)||!memdc_live || selected_bitmap!=BMP_ONE || !bitmap_live ||
             (a[8]!=SRCCOPY && (!bitmap_mono||a[8]!=SRCINVERT)) || !a[3] || !a[4] ||
             !in_range(a[1],a[3],winw) || !in_range(a[2],a[4],winh) ||
@@ -2598,7 +2598,6 @@ dialog_edit_message:
         p=GUI_IN(a[1],16);
         if (!p) return "invalid FillRect RECT";
         l=r32(p);t=r32(p+4);r=r32(p+8);b=r32(p+12);
-        d=lookup_dc(a[0]);
         if (!d || !dc_extent(d,&width,&height))
             return "unsupported FillRect context or brush";
         if (!DC_RECT(d,l,t,r,b)||l>r || t>b || r>width || b>height)
@@ -2618,7 +2617,6 @@ dialog_edit_message:
     case API_MOVETO:
     case API_LINETO:
         c->r[0]=0;
-        d=lookup_dc(a[0]);
         l=a[1];t=a[2];
         if (!d || !dc_extent(d,&width,&height) || !DC_POINT(d,l,t)||l>=width || t>=height)
             return 0;
@@ -2651,7 +2649,6 @@ dialog_edit_message:
     case API_RECT:
     case API_ELLIPSE:
         c->r[0]=0;
-        d=lookup_dc(a[0]);
         l=a[1];t=a[2];r=a[3];b=a[4];
         if (!d || !dc_extent(d,&width,&height) || mono_target(d) || !dc_pen_ok(d)||!DC_RECT(d,l,t,r,b)||l>=r || t>=b || r>width || b>height ||
             d->rop2!=R2_COPYPEN) return 0;
@@ -2666,7 +2663,6 @@ dialog_edit_message:
     case API_POLYGON:
     case API_POLYLINE:
         c->r[0]=0;
-        d=lookup_dc(a[0]);
         if (!d || !dc_extent(d,&width,&height) || mono_target(d) || !dc_pen_ok(d)||d->rop2!=R2_COPYPEN ||
             a[2]<(api==API_POLYGON?3u:2u) || a[2]>POLYGON_LIMIT) return 0;
         n=(unsigned)a[2];
@@ -2688,7 +2684,6 @@ dialog_edit_message:
         c->r[0]=1;return 0;
     case API_SETPIXEL:
         c->r[0]=CLR_INVALID;
-        d=lookup_dc(a[0]);
         l=a[1];t=a[2];
         if(!d||!dc_extent(d,&width,&height)||!DC_POINT(d,l,t)||l>=width||t>=height||
            a[3]>0xffffffuL)return 0;
@@ -2703,7 +2698,6 @@ dialog_edit_message:
         return 0;
     case API_ROP2:
         c->r[0]=0;
-        d=lookup_dc(a[0]);
         if (!d || (a[1]!=R2_COPYPEN && a[1]!=R2_XORPEN && a[1]!=R2_NOT)) return 0;
 #ifdef W32_NANOX
         if (a[1]!=R2_COPYPEN && !mono_target(d) && !w32_gdi_xor_supported()) return 0;
@@ -2711,7 +2705,6 @@ dialog_edit_message:
         c->r[0]=d->rop2;d->rop2=(unsigned)a[1];return 0;
     case API_PATBLT:
         c->r[0]=0;
-        d=lookup_dc(a[0]);
         if (!d || !dc_extent(d,&width,&height))return 0;
 #ifdef W32_WIDE_GUI
         if(!DC_IDENTITY(d)){
@@ -2769,12 +2762,12 @@ dialog_edit_message:
             dialog_destroying=1;
             return start_dialog_callback(c,CB_DLG_DESTROY,WM_DESTROY,0,0)?0:"cannot notify owned dialog destruction";
         }
-        if(edit_live&&is_edit) {
+        if(owned_edit) {
             if(destroying||painting||common_live)return "invalid DestroyWindow for EDIT";
             w32_edit_close();edit_user_data=0;edit_live=0;edit_undo_clear();c->r[0]=1;return 0;
         }
 #endif
-        if (!window_live || !is_main || destroying || painting || common_live)
+        if (!owned_main || painting || common_live)
             return "unsupported DestroyWindow";
         destroying=1;
 #ifdef W32_WIDE_GUI
@@ -3042,6 +3035,10 @@ static const char *run_pe(U32 *result)
                     !CODE_CONTAINS(ret-image))) return "invalid API call frame";
                 if (ret==CALLBACK_RETURN && !c.depth) return "invalid API callback";
 #endif
+                /* The pure owned-handle cache may inspect slot zero even
+                   for an argument-less service; define it, without reading
+                   an extra guest stack word or changing the call frame. */
+                if(!n)args[0]=0;
                 for (index=0;index<n;++index) args[index]=r32(p+4u*(index+1u));
 #if defined(W32_ELKS_WIDE) && !defined(W32_WIDE_GUI)
                 if(api!=API_EXIT)return "native-wide console test supports ExitProcess only";
