@@ -13,6 +13,7 @@ static GR_CURSOR_ID ibeam_cursor,wait_cursor;
 #include "menu-nx.h"
 #include "edit-nx.h"
 #include "edit-geometry.h"
+#include "dialog-nx.h"
 #include "icon-io.h"
 static const struct w32_icon *active_icon;
 static struct w32_menu *active_menu;
@@ -644,6 +645,14 @@ int w32_window_event(unsigned *msg, unsigned *key, unsigned *character)
 #endif
         else GrGetNextEvent(&ev);
         *key = 0;
+#if defined(W32_ELKS_WIDE) && defined(W32_NANOX)
+        {
+            int dlg_event=w32_dialog_event(&ev,msg,key,target);
+            if(dlg_event<0)return 0;
+            if(dlg_event==2)return 1;
+            if(dlg_event==1)continue;
+        }
+#endif
         if (ev.type == GR_EVENT_TYPE_EXPOSURE && ev.exposure.wid == win) {
             *msg = 0x000f;
             return 1;
@@ -879,6 +888,7 @@ void w32_window_close(void)
 {
     if (!display_open) return;
 #if defined(W32_ELKS_WIDE) && defined(W32_NANOX)
+    w32_dialog_close();
     if(popup_window)GrDestroyWindow(popup_window);
     popup_window=0;popup_index=pending_popup=-1;active_menu=0;active_icon=0;client_top=22;
     if(edit_window)GrDestroyWindow(edit_window);

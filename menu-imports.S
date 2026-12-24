@@ -17,6 +17,34 @@ LoadCursorA:
 GetSystemMenu:
     jmp *iat_GetSystemMenu
 #endif
+#ifdef WITH_DIALOG
+.globl lstrcmpA
+lstrcmpA:
+    jmp *iat_lstrcmpA
+#endif
+#ifdef WITH_DIALOG
+.globl CreateDialogParamA
+CreateDialogParamA:
+    jmp *iat_CreateDialogParamA
+.globl IsDialogMessageA
+IsDialogMessageA:
+    jmp *iat_IsDialogMessageA
+.globl GetDlgCtrlID
+GetDlgCtrlID:
+    jmp *iat_GetDlgCtrlID
+.globl GetDlgItemTextA
+GetDlgItemTextA:
+    jmp *iat_GetDlgItemTextA
+.globl SetDlgItemTextA
+SetDlgItemTextA:
+    jmp *iat_SetDlgItemTextA
+.globl GetFocus
+GetFocus:
+    jmp *iat_GetFocus
+.globl GetLastActivePopup
+GetLastActivePopup:
+    jmp *iat_GetLastActivePopup
+#endif
 .globl GetMenu
 GetMenu:
     jmp *iat_GetMenu
@@ -93,6 +121,9 @@ TranslateAcceleratorA:
 .section .idata$4,"aw"
 ilt_KERNEL32:
     .long api_ExitProcess-0x400000
+#ifdef WITH_DIALOG
+    .long api_lstrcmpA-0x400000
+#endif
     .long api_GetModuleHandleA-0x400000
     .long 0
 ilt_USER32:
@@ -102,6 +133,15 @@ ilt_USER32:
     .long api_LoadCursorA-0x400000
 #ifdef WITH_SYSMENU
     .long api_GetSystemMenu-0x400000
+#endif
+#ifdef WITH_DIALOG
+    .long api_CreateDialogParamA-0x400000
+    .long api_IsDialogMessageA-0x400000
+    .long api_GetDlgCtrlID-0x400000
+    .long api_GetDlgItemTextA-0x400000
+    .long api_SetDlgItemTextA-0x400000
+    .long api_GetFocus-0x400000
+    .long api_GetLastActivePopup-0x400000
 #endif
     .long api_GetMenu-0x400000
     .long api_GetSubMenu-0x400000
@@ -130,6 +170,9 @@ ilt_GDI32:
 .section .idata$5,"aw"
 iat_KERNEL32:
 iat_ExitProcess: .long api_ExitProcess-0x400000
+#ifdef WITH_DIALOG
+iat_lstrcmpA: .long api_lstrcmpA-0x400000
+#endif
 iat_GetModuleHandleA: .long api_GetModuleHandleA-0x400000
     .long 0
 iat_USER32:
@@ -139,6 +182,15 @@ iat_RegisterClassExA: .long api_RegisterClassExA-0x400000
 iat_LoadCursorA: .long api_LoadCursorA-0x400000
 #ifdef WITH_SYSMENU
 iat_GetSystemMenu: .long api_GetSystemMenu-0x400000
+#endif
+#ifdef WITH_DIALOG
+iat_CreateDialogParamA: .long api_CreateDialogParamA-0x400000
+iat_IsDialogMessageA: .long api_IsDialogMessageA-0x400000
+iat_GetDlgCtrlID: .long api_GetDlgCtrlID-0x400000
+iat_GetDlgItemTextA: .long api_GetDlgItemTextA-0x400000
+iat_SetDlgItemTextA: .long api_SetDlgItemTextA-0x400000
+iat_GetFocus: .long api_GetFocus-0x400000
+iat_GetLastActivePopup: .long api_GetLastActivePopup-0x400000
 #endif
 iat_GetMenu: .long api_GetMenu-0x400000
 iat_GetSubMenu: .long api_GetSubMenu-0x400000
@@ -167,6 +219,10 @@ iat_DeleteObject: .long api_DeleteObject-0x400000
 .section .idata$6,"aw"
 api_ExitProcess: .word 0
     .asciz "ExitProcess"
+#ifdef WITH_DIALOG
+api_lstrcmpA: .word 0
+    .asciz "lstrcmpA"
+#endif
 api_GetModuleHandleA: .word 0
     .asciz "GetModuleHandleA"
 api_RegisterClassExA: .word 0
@@ -176,6 +232,22 @@ api_LoadCursorA: .word 0
 #ifdef WITH_SYSMENU
 api_GetSystemMenu: .word 0
     .asciz "GetSystemMenu"
+#endif
+#ifdef WITH_DIALOG
+api_CreateDialogParamA: .word 0
+    .asciz "CreateDialogParamA"
+api_IsDialogMessageA: .word 0
+    .asciz "IsDialogMessageA"
+api_GetDlgCtrlID: .word 0
+    .asciz "GetDlgCtrlID"
+api_GetDlgItemTextA: .word 0
+    .asciz "GetDlgItemTextA"
+api_SetDlgItemTextA: .word 0
+    .asciz "SetDlgItemTextA"
+api_GetFocus: .word 0
+    .asciz "GetFocus"
+api_GetLastActivePopup: .word 0
+    .asciz "GetLastActivePopup"
 #endif
 api_GetMenu: .word 0
     .asciz "GetMenu"
