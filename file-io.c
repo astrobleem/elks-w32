@@ -29,6 +29,14 @@ static char output_authorized[FILE_NAME_CAP];
 static struct stat output_stat;
 static int output_ready,output_print;
 static unsigned output_error=5u;
+/* An explicitly named process-only temporary document. It is never a
+ * pathname or native descriptor and cannot replace either delegation. */
+#define SCRATCH_CAP 2048u
+#define SCRATCH_BASE 0x68000000uL
+static char scratch_name[FILE_NAME_CAP];
+static U8 *scratch_data;
+static U32 scratch_handle;
+static unsigned scratch_serial,scratch_size,scratch_pos,scratch_mode;
 static unsigned char profile_source[PROFILE_CAP];
 static struct profile_model profile_state;
 /* Zero is the deliberately absent/empty profile. A bad explicit
@@ -210,6 +218,88 @@ static __attribute__((noinline)) const char *file_fail(U32 *last_error,unsigned 
 {
     *last_error=code;return 0;
 }
+static void scratch_prepare(void)
+{
+    const char *name=getenv("W32SCRATCH"),*in=getenv("W32FILE"),*out=getenv("W32OUT");
+    const char *ext;
+    if(!file_name_valid(name))return;
+    ext=strchr(name,'.');
+    if(!ext||file_fold(ext[1])!='T'||file_fold(ext[2])!='M'||file_fold(ext[3])!='P')return;
+    if((file_name_valid(in)&&file_name_equal(name,in))||
+       (file_name_valid(out)&&file_name_equal(name,out)))return;
+    strcpy(scratch_name,name);
+}
+static void scratch_discard(void)
+{
+    free(scratch_data);scratch_data=0;scratch_size=scratch_pos=0;
+    scratch_handle=0;scratch_mode=0;
+}
+const char *w32_scratch_delete(U32 address,U32 *result,U32 *last_error)
+{
+    int valid=checked_name(address,scratch_name,last_error);
+    *result=0;
+    if(valid<0)return "invalid DeleteFileA counted path";
+    if(!valid)return 0;
+    if(!scratch_data)return file_fail(last_error,2u);
+    if(scratch_handle)return file_fail(last_error,32u);
+    scratch_discard();*result=1;return 0;
+}
+static const char *scratch_acquire(unsigned api,U32 flags,U32 *result,U32 *last_error)
+{
+    unsigned mode;
+    *result=0xffffffffuL;
+    if(api==W32_FILE_CREATE){
+        if(flags)return file_fail(last_error,87u);
+        mode=2;
+    }else{
+        if(flags>0xffffuL||(flags&~0x43uL)||((flags&3u)==3u))
+            return file_fail(last_error,87u);
+        mode=(unsigned)flags&3u;
+        if(!scratch_data)return file_fail(last_error,2u);
+    }
+    if(scratch_handle)return file_fail(last_error,32u);
+    if(scratch_serial==65535u)return file_fail(last_error,4u);
+    if(api==W32_FILE_CREATE){
+        if(!scratch_data)scratch_data=malloc(SCRATCH_CAP);
+        if(!scratch_data)return file_fail(last_error,8u);
+        scratch_size=0;
+    }
+    scratch_pos=0;scratch_mode=mode;scratch_handle=SCRATCH_BASE+ ++scratch_serial;
+    *result=scratch_handle;return 0;
+}
+static const char *scratch_io(unsigned api,U32 *a,U32 *result,U32 *last_error)
+{
+    unsigned n,remain;
+    U32 base;
+    *result=0xffffffffuL;
+    if(!scratch_handle||a[0]!=scratch_handle)return file_fail(last_error,6u);
+    if(api==W32_FILE_CLOSE){scratch_handle=0;*result=0;return 0;}
+    if(api==W32_FILE_SEEK){
+        if(a[2]>2u)return file_fail(last_error,87u);
+        base=a[2]==0u?0u:a[2]==1u?scratch_pos:scratch_size;
+        if(a[1]&0x80000000uL){
+            if(0uL-a[1]>base)return file_fail(last_error,87u);
+        }else if(a[1]>(U32)scratch_size-base)return file_fail(last_error,87u);
+        scratch_pos=(unsigned)(base+a[1]);*result=scratch_pos;return 0;
+    }
+    if(a[2]>FILE_READ_CAP)return file_fail(last_error,87u);
+    n=(unsigned)a[2];
+    if(api==W32_FILE_READ){
+        if(scratch_mode==1)return file_fail(last_error,5u);
+        if(n&&!w32_file_span(a[1],n,1))return "invalid scratch _lread destination";
+        remain=scratch_size-scratch_pos;if(n>remain)n=remain;
+        if(n&&!w32_file_write(a[1],scratch_data+scratch_pos,n))return "invalid scratch _lread destination";
+    }else if(api==W32_FILE_WRITE){
+        U8 buf[FILE_READ_CAP];
+        if(!scratch_mode)return file_fail(last_error,5u);
+        if(!n){scratch_size=scratch_pos;*result=0;return 0;}
+        if(n>SCRATCH_CAP-scratch_pos)return file_fail(last_error,112u);
+        if(!w32_file_read(a[1],buf,n))return "invalid scratch _lwrite source";
+        memcpy(scratch_data+scratch_pos,buf,n);
+        if(scratch_pos+n>scratch_size)scratch_size=scratch_pos+n;
+    }else return file_fail(last_error,87u);
+    scratch_pos+=n;*result=n;return 0;
+}
 static const char *output_acquire(U32 address,unsigned modern,U32 *result,U32 *last_error)
 {
     int valid;
@@ -290,6 +380,7 @@ int w32_files_release(void)
         else printf("W32 FILE CAPABILITY CLOSED: %u remaining guest handles released\n",remaining);
     }
     if(!output_release())ok=0;
+    if(scratch_data)scratch_discard();
     return ok;
 }
 static const char *read_acquire(U32 address,unsigned modern,unsigned exclusive,U32 *result,U32 *last_error)
@@ -382,6 +473,7 @@ void w32_files_prepare(int read_enabled,int write_enabled,int profile_enabled)
         output_prepare();
     }
     profile_prepare(profile_enabled);
+    scratch_prepare();
 }
 /* Only a fully staged document can claim the explicitly print-designated
  * empty descriptor. Ordinary save calls never claim it. */
@@ -408,6 +500,14 @@ const char *w32_files_api(unsigned api,U32 *a,U32 *result,U32 *last_error)
 {
     if(api==W32_FILE_FIND||api==W32_FILE_FIND_CLOSE)
         return file_find_api(api,a,result,last_error);
+    if(scratch_name[0]&&(api==W32_FILE_CREATE||api==W32_FILE_OPEN)){
+        U32 ignored;
+        if(checked_name(a[0],scratch_name,&ignored)==1)
+            return scratch_acquire(api,a[1],result,last_error);
+    }
+    if(api!=W32_FILE_OPEN&&api!=W32_FILE_CREATE&&
+       (a[0]&0xffff0000uL)==SCRATCH_BASE)
+        return scratch_io(api,a,result,last_error);
     if(api==W32_FILE_CREATE||(api!=W32_FILE_OPEN&&a[0]==FILE_OUTPUT_HANDLE))
         return legacy_output_api(api,a,result,last_error);
     return legacy_read_api(api,a,result,last_error);
