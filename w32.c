@@ -77,7 +77,7 @@ enum { API_EXIT, API_MESSAGE, API_MODULE, API_REGISTER, API_CREATE,
        API_DLGSETTEXT, API_DLGGETTEXT, API_DLGSENDMESSAGE,
        API_OLDTEXTSIZE, API_TEXTCHARSET,
        API_POSTMESSAGE, API_PEEKMESSAGE,
-       API_SCREENTOCLIENT, API_CHILDFROMPOINT, API_LASTPOPUP, API_MOVEWINDOW, API_ENABLEWINDOW, API_TABTEXT, API_GETWINDOWLONG, API_SETWINDOWLONG, API_SETLASTERROR, API_LOCALTIME, API_LOPEN, API_LREAD, API_LCLOSE, API_LLSEEK, API_LCREAT, API_LWRITE, API_FINDFIRST, API_FINDCLOSE, API_FOREGROUND, API_LOADICON, API_CREATEFONT, API_OPENCLIP, API_CLOSECLIP, API_CLIPFORMAT, API_REGMSG,
+       API_SCREENTOCLIENT, API_CHILDFROMPOINT, API_LASTPOPUP, API_MOVEWINDOW, API_ENABLEWINDOW, API_TABTEXT, API_GETWINDOWLONG, API_SETWINDOWLONG, API_SETLASTERROR, API_LOCALTIME, API_LOPEN, API_LREAD, API_LCLOSE, API_LLSEEK, API_LCREAT, API_LWRITE, API_FINDFIRST, API_FINDCLOSE, API_FOREGROUND, API_LOADICON, API_CREATEFONT, API_OPENCLIP, API_CLOSECLIP, API_CLIPFORMAT, API_REGMSG, API_GETSYSMENU,
 #endif
        API_CHARNEXT, API_CHARPREV, API_STRCPYN, API_STRCMPI, API_STRCAT,
        API_FILETITLE, API_DATEFORMAT, API_TIMEFORMAT, API_LOCALEINFO,
@@ -200,7 +200,8 @@ static struct api { const char *dll; const char *name; unsigned argc; U32 iat; }
     {"USER32.DLL","OpenClipboard",1,0},
     {"USER32.DLL","CloseClipboard",0,0},
     {"USER32.DLL","IsClipboardFormatAvailable",1,0},
-    {"USER32.DLL","RegisterWindowMessageA",1,0}
+    {"USER32.DLL","RegisterWindowMessageA",1,0},
+    {"USER32.DLL","GetSystemMenu",2,0}
 #endif
     ,{"USER32.DLL","CharNextA",1,0},
     {"USER32.DLL","CharPrevA",2,0},
@@ -1001,6 +1002,7 @@ static unsigned last_mods,pending_char_message,last_hwnd,pending_char_hwnd,pendi
 #include "wide-edit.h"
 #include "wide-clipboard.h"
 #include "wide-post.h"
+#include "wide-sysmenu.h"
 static struct post_queue posts;
 static unsigned posted_before_char;
 /* Independent opaque 32-bit values: never addresses used by the host. */
@@ -1204,7 +1206,7 @@ static void close_window(void)
 #ifdef W32_WIDE_GUI
     last_mods=pending_char_message=last_hwnd=pending_char_hwnd=pending_char_mods=0;
     posts.head=posts.count=posted_before_char=0;
-    class_menu.count=0;edit_live=edit_ever=0;edit_undo_clear();
+    class_menu.count=0;edit_live=edit_ever=0;edit_undo_clear();sysmenu_reset();
     parent_user_data=edit_user_data=0;
 #endif
     painting = 0; timer_period=0;common_live=display_dc_live=0;
@@ -1614,6 +1616,12 @@ static const char *win_api(struct cpu *c, unsigned api, U32 *a)
     case API_GETID:
         c->r[0]=edit_live&&a[0]==EDIT_HWND?edit.id:0;
         return 0;
+    case API_GETSYSMENU:
+        c->r[0]=0;
+        if(!window_live||destroying||a[0]!=HWND_ONE)return 0;
+        c->r[0]=sysmenu_get(a[1]!=0);
+        if(a[1])w32_window_close_enabled(1);
+        return 0;
     case API_GETMENU:
         c->r[0]=window_live&&a[0]==HWND_ONE&&class_menu.count?MENU_FIRST:0;return 0;
     case API_GETSUBMENU:
@@ -1621,6 +1629,11 @@ static const char *win_api(struct cpu *c, unsigned api, U32 *a)
     case API_ENABLEMENU:
     case API_CHECKMENU:
         c->r[0]=0xffffffffuL;
+        if(api==API_ENABLEMENU&&window_live&&!destroying&&sysmenu.handle&&a[0]==sysmenu.handle){
+            c->r[0]=sysmenu_enable(a[0],a[1],a[2]);
+            if(c->r[0]!=0xffffffffuL)w32_window_close_enabled(!sysmenu.flags);
+            return 0;
+        }
         n=api==API_ENABLEMENU?MENU_GRAYED|MENU_DISABLED:MENU_CHECKED;
         if(!window_live||(a[2]&~(U32)(MENU_BYPOSITION|n))||
            !(mi=menu_item(a[0],a[1],(unsigned)a[2])))return 0;
@@ -2471,6 +2484,9 @@ static const char *win_api(struct cpu *c, unsigned api, U32 *a)
         if (!window_live || a[0]!=HWND_ONE) return "invalid DefWindowProcA";
         if (a[1]==WM_NCCREATE) { c->r[0]=1; return 0; }
         if(a[1]==WM_SYSCOMMAND&&(a[2]&0xfff0u)==SC_CLOSE) {
+#ifdef W32_WIDE_GUI
+            if(sysmenu.flags){c->r[0]=0;return 0;}
+#endif
             if(destroying||painting||common_live)return "unsupported system close";
             c->r[0]=0;
             return start_callback(c,CB_DEFAULT_CLOSE,WM_CLOSE,0,0)?0:"cannot dispatch system close";

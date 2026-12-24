@@ -19,7 +19,7 @@ static struct w32_menu *active_menu;
 static struct w32_edit *active_edit;
 static GR_WINDOW_ID edit_window;
 static unsigned edit_cols,edit_rows,edit_cellw,edit_cellh,edit_viewx,edit_viewy;
-static unsigned focus_before_popup;
+static unsigned focus_before_popup,close_disabled;
 static GR_WINDOW_ID popup_window;
 static int popup_index=-1,pending_popup=-1,menu_x[MENU_TOP_MAX+1u],popup_w[MENU_TOP_MAX];
 static int client_top=22;
@@ -210,7 +210,7 @@ int w32_display_open(void)
     text_opaque=0;text_bg_valid=0;active_font=0;fixed_font=0;held_valid=0;transparent_cursor=0;
 #if defined(W32_ELKS_WIDE) && defined(W32_NANOX)
     ibeam_cursor=wait_cursor=0;popup_window=0;popup_index=pending_popup=-1;
-    active_menu=0;active_icon=0;client_top=22;active_edit=0;edit_window=0;focus_before_popup=0;
+    active_menu=0;active_icon=0;client_top=22;active_edit=0;edit_window=0;focus_before_popup=0;close_disabled=0;
 #endif
     palette_valid=pixel_valid=0;
     memset(font_metrics,0,sizeof font_metrics);
@@ -750,12 +750,18 @@ int w32_window_event(unsigned *msg, unsigned *key, unsigned *character)
         }
 #endif
         if(ev.type==GR_EVENT_TYPE_CLOSE_REQ&&ev.general.wid==win) {
+#if defined(W32_ELKS_WIDE) && defined(W32_NANOX)
+            if(close_disabled)continue;
+#endif
             *msg=0x0010;return 1;
         }
         /* A genuine button release in our caption's close box follows
            normal SC_CLOSE -> WM_CLOSE, never synthesizes a keyboard key. */
         if(ev.type==GR_EVENT_TYPE_BUTTON_UP&&ev.button.wid==win&&
            (ev.button.changebuttons&GR_BUTTON_L)&&ev.button.x>=ww-22&&ev.button.y<20) {
+#if defined(W32_ELKS_WIDE) && defined(W32_NANOX)
+            if(close_disabled)continue;
+#endif
             *msg=0x0112;*key=0xf060;return 1;
         }
         if (ev.type == GR_EVENT_TYPE_ERROR || ev.type == GR_EVENT_TYPE_NONE) return 0;
@@ -787,6 +793,25 @@ static void draw_title(void)
     if(n){color(WHITE);text(26,5,caption,n);}
 }
 #endif
+static void draw_close_button(void)
+{
+    color(GR_RGB(192,192,192)); GrFillRect(win,gc,ww-20,3,16,16);
+#if defined(W32_ELKS_WIDE) && defined(W32_NANOX)
+    color(close_disabled?GR_RGB(87,87,87):BLACK);
+#else
+    color(BLACK);
+#endif
+    text(ww-16,4,"X",1);
+}
+#if defined(W32_ELKS_WIDE) && defined(W32_NANOX)
+void w32_window_close_enabled(unsigned enabled)
+{
+    unsigned disabled=!enabled;
+    if(close_disabled==disabled)return;
+    close_disabled=disabled;
+    if(win){w32_gdi_font(0);use_background(0);draw_close_button();GrFlush();}
+}
+#endif
 void w32_window_beginpaint(int erase,unsigned long background)
 {
     /* Chrome always uses the original system font and transparent text. */
@@ -809,8 +834,7 @@ void w32_window_beginpaint(int erase,unsigned long background)
 #else
     color(WHITE); text(8,5,caption,strlen(caption));
 #endif
-    color(GR_RGB(192,192,192)); GrFillRect(win,gc,ww-20,3,16,16);
-    color(BLACK); text(ww-16,4,"X",1);
+    draw_close_button();
 #if defined(W32_ELKS_WIDE) && defined(W32_NANOX)
     menu_draw_bar();
 #endif

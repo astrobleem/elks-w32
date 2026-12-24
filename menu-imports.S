@@ -12,6 +12,11 @@ RegisterClassExA:
 .globl LoadCursorA
 LoadCursorA:
     jmp *iat_LoadCursorA
+#ifdef WITH_SYSMENU
+.globl GetSystemMenu
+GetSystemMenu:
+    jmp *iat_GetSystemMenu
+#endif
 .globl GetMenu
 GetMenu:
     jmp *iat_GetMenu
@@ -95,6 +100,9 @@ ilt_USER32:
     .long api_TranslateAcceleratorA-0x400000
     .long api_RegisterClassExA-0x400000
     .long api_LoadCursorA-0x400000
+#ifdef WITH_SYSMENU
+    .long api_GetSystemMenu-0x400000
+#endif
     .long api_GetMenu-0x400000
     .long api_GetSubMenu-0x400000
     .long api_EnableMenuItem-0x400000
@@ -129,6 +137,9 @@ iat_LoadAcceleratorsA: .long api_LoadAcceleratorsA-0x400000
 iat_TranslateAcceleratorA: .long api_TranslateAcceleratorA-0x400000
 iat_RegisterClassExA: .long api_RegisterClassExA-0x400000
 iat_LoadCursorA: .long api_LoadCursorA-0x400000
+#ifdef WITH_SYSMENU
+iat_GetSystemMenu: .long api_GetSystemMenu-0x400000
+#endif
 iat_GetMenu: .long api_GetMenu-0x400000
 iat_GetSubMenu: .long api_GetSubMenu-0x400000
 iat_EnableMenuItem: .long api_EnableMenuItem-0x400000
@@ -162,6 +173,10 @@ api_RegisterClassExA: .word 0
     .asciz "RegisterClassExA"
 api_LoadCursorA: .word 0
     .asciz "LoadCursorA"
+#ifdef WITH_SYSMENU
+api_GetSystemMenu: .word 0
+    .asciz "GetSystemMenu"
+#endif
 api_GetMenu: .word 0
     .asciz "GetMenu"
 api_GetSubMenu: .word 0
