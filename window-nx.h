@@ -11,7 +11,7 @@ int w32_window_cursor_kind(unsigned kind);
 int w32_window_cursor(int hide);
 #endif
 #if defined(W32_ELKS_WIDE) && defined(W32_NANOX)
-int w32_window_event(unsigned *msg, unsigned *key, unsigned *character,unsigned *mods);
+int w32_window_event(unsigned *msg, unsigned *key, unsigned *character,unsigned *mods,unsigned *target);
 #else
 int w32_window_event(unsigned *msg, unsigned *key, unsigned *character);
 #endif

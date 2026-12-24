@@ -73,6 +73,8 @@ enum { API_EXIT, API_MESSAGE, API_MODULE, API_REGISTER, API_CREATE,
        API_COMMANDLINE, API_STARTUPINFO,
        API_LOCALALLOC, API_LOCALLOCK, API_LOCALUNLOCK, API_LOCALREALLOC, API_LOCALFREE, API_LASTERROR,
        API_LOADSTRING, API_LOADCURSOR, API_REGISTEREX, API_LOADACCEL, API_TRANSLATEACCEL,
+       API_GETMENU, API_GETSUBMENU, API_ENABLEMENU, API_CHECKMENU,
+       API_GETTEXT, API_SETTEXT, API_GETFOCUS, API_SETFOCUS, API_GETID,
 #endif
        API_COUNT };
 typedef char api_tokens_disjoint[(4uL*API_COUNT<CALLBACK_RETURN-SERVICE_TOKEN)?1:-1];
@@ -147,7 +149,16 @@ static struct api { const char *dll; const char *name; unsigned argc; U32 iat; }
     {"USER32.DLL","LoadCursorA",2,0},
     {"USER32.DLL","RegisterClassExA",1,0},
     {"USER32.DLL","LoadAcceleratorsA",2,0},
-    {"USER32.DLL","TranslateAcceleratorA",3,0}
+    {"USER32.DLL","TranslateAcceleratorA",3,0},
+    {"USER32.DLL","GetMenu",1,0},
+    {"USER32.DLL","GetSubMenu",2,0},
+    {"USER32.DLL","EnableMenuItem",3,0},
+    {"USER32.DLL","CheckMenuItem",3,0},
+    {"USER32.DLL","GetWindowTextA",3,0},
+    {"USER32.DLL","SetWindowTextA",2,0},
+    {"USER32.DLL","GetFocus",0,0},
+    {"USER32.DLL","SetFocus",1,0},
+    {"USER32.DLL","GetDlgCtrlID",1,0}
 #endif
 #endif
 };
@@ -234,6 +245,7 @@ static U32 resource_rva,resource_size,reloc_rva,reloc_size;
 #ifdef W32_WIDE_GUI
 #include "wide-resource.h"
 #include "wide-accel.h"
+#include "wide-menu.h"
 #include "wide-reloc.h"
 #endif
 #else
@@ -876,7 +888,8 @@ static unsigned cursor_kind(U32 h)
 static U32 cursor_value;
 static unsigned initial_invalid, paint_erase, next_paint_erase, pending_char, last_char;
 #ifdef W32_WIDE_GUI
-static unsigned last_mods,pending_char_message;
+static unsigned last_mods,pending_char_message,last_hwnd,pending_char_hwnd,pending_char_mods;
+#include "wide-edit.h"
 #endif
 static U32 class_background;
 static unsigned winw, winh;
@@ -1025,6 +1038,7 @@ static int is_selected(U32 h)
 #define WM_SYSKEYDOWN 0x104
 #define WM_SYSKEYUP 0x105
 #define WM_SYSCHAR 0x106
+#define WM_INITMENUPOPUP 0x117
 #include "key-param.h"
 #endif
 #define WM_CHAR 0x102
@@ -1060,7 +1074,8 @@ static void close_window(void)
     cursor_value=0;
     initial_invalid=paint_erase=next_paint_erase=pending_char=last_char=0;
 #ifdef W32_WIDE_GUI
-    last_mods=pending_char_message=0;
+    last_mods=pending_char_message=last_hwnd=pending_char_hwnd=pending_char_mods=0;
+    class_menu.count=0;edit_live=edit_ever=0;
 #endif
     painting = 0; timer_period=0;common_live=display_dc_live=0;
     memdc_live=bitmap_live=bitmapw=bitmaph=bitmap_mono=0;
@@ -1068,7 +1083,7 @@ static void close_window(void)
 }
 enum continuation { CB_DISPATCH, CB_NCCREATE, CB_CREATE, CB_SIZE, CB_SHOWSIZE, CB_UPDATE, CB_DEFAULT_CLOSE, CB_DESTROY, CB_NCDESTROY
 #ifdef W32_WIDE_GUI
-    , CB_ACCEL
+    , CB_ACCEL, CB_EDIT_UPDATE, CB_EDIT_CHANGE, CB_EDIT_LIMIT
 #endif
 };
 
@@ -1126,9 +1141,23 @@ static const char *finish_callback(struct cpu *c)
     case CB_ACCEL:
         if(painting)return "accelerator callback returned before EndPaint";
         c->r[0]=1;break;
+    case CB_EDIT_UPDATE:
+        if(painting)return "edit notification returned before EndPaint";
+        if(!edit_live||!window_live){c->r[0]=0;break;}
+        w32_edit_redraw();
+        if(!start_callback(c,CB_EDIT_CHANGE,WM_COMMAND,((U32)EN_CHANGE<<16)|edit.id,EDIT_HWND))
+            return "cannot notify edit change";
+        break;
+    case CB_EDIT_CHANGE:
+    case CB_EDIT_LIMIT:
+        if(painting)return "edit notification returned before EndPaint";
+        c->r[0]=0;break;
 #endif
     case CB_DISPATCH:
         if (painting) return "window procedure returned before EndPaint";
+#ifdef W32_WIDE_GUI
+        if(frame.msg==WM_INITMENUPOPUP&&!w32_menu_present())return "Nano-X menu popup failed";
+#endif
         break;
     }
     return 0;
@@ -1139,8 +1168,9 @@ static const char *win_api(struct cpu *c, unsigned api, U32 *a)
     GUI_STORAGE;
     unsigned i,m,key,character,width,height,n,tw,th;
 #ifdef W32_WIDE_GUI
-    unsigned mods=0;
+    unsigned mods=0,target=HWND_ONE;
     struct accel_table *accel;
+    struct w32_menu_item *mi;
 #endif
 #ifdef W32_NANOX
     struct w32_text_metrics fm;
@@ -1184,13 +1214,56 @@ static const char *win_api(struct cpu *c, unsigned api, U32 *a)
         c->r[0]=0;accel=accel_handle(a[1]);
         if(!accel||!window_live||!visible||iconic||destroying||a[0]!=HWND_ONE)return 0;
         p=GUI_IN(a[2],28);
-        if(!p||!dispatchable||c->depth||r32(p)!=HWND_ONE||r32(p+4)!=last_msg||
+        if(!p||!dispatchable||c->depth||r32(p)!=last_hwnd||r32(p+4)!=last_msg||
            r32(p+8)!=last_wp||r32(p+12)!=last_lp)return "invalid TranslateAcceleratorA message";
         if((last_msg!=WM_KEYDOWN&&last_msg!=WM_SYSKEYDOWN)||pending_char)return 0;
         n=accel_match(accel,(unsigned)last_wp,last_char,last_mods);
         if(!n)return 0;
+        mi=menu_item(MENU_FIRST,n,0);
         dispatchable=0;last_char=0;
+        if(mi&&(mi->flags&(MENU_GRAYED|MENU_DISABLED))){c->r[0]=1;return 0;}
         return start_callback(c,CB_ACCEL,WM_COMMAND,0x10000uL+n,0)?0:"cannot dispatch accelerator command";
+    case API_GETTEXT:
+        c->r[0]=0;
+        if(!edit_live||a[0]!=EDIT_HWND||!a[2]||a[2]>0x7fffffffuL)return 0;
+        n=edit.len;
+        if((U32)n>=a[2])n=(unsigned)(a[2]-1uL);
+        p=GUI_OUT(a[1],n+1u);if(!p)return "invalid GetWindowTextA output";
+        memcpy(p,edit.text,n);p[n]=0;GUI_COMMIT(a[1],n+1u);c->r[0]=n;return 0;
+    case API_SETTEXT:
+        c->r[0]=0;
+        if(!edit_live||a[0]!=EDIT_HWND)return 0;
+        wire[0]=0;
+        if(a[1]&&!guest_ansi(a[1],(char *)wire,sizeof wire))return 0;
+        if(!edit_replace((const char *)wire))return 0;
+        /* A programmatic WM_SETTEXT on multiline EDIT does not send
+           EN_CHANGE. The real display is updated synchronously. */
+        w32_edit_redraw();c->r[0]=1;return 0;
+    case API_GETFOCUS:
+        c->r[0]=window_live&&visible&&!iconic?w32_window_focus():0;return 0;
+    case API_SETFOCUS:
+        c->r[0]=0;
+        if(!window_live||!visible||iconic||destroying||
+           (a[0]!=HWND_ONE&&(a[0]!=EDIT_HWND||!edit_live)))return 0;
+        n=w32_window_focus();
+        if(w32_window_set_focus((unsigned)a[0]))c->r[0]=n;
+        return 0;
+    case API_GETID:
+        c->r[0]=edit_live&&a[0]==EDIT_HWND?edit.id:0;
+        return 0;
+    case API_GETMENU:
+        c->r[0]=window_live&&a[0]==HWND_ONE&&class_menu.count?MENU_FIRST:0;return 0;
+    case API_GETSUBMENU:
+        c->r[0]=window_live&&a[0]==MENU_FIRST&&a[1]<class_menu.count?MENU_FIRST+1u+a[1]:0;return 0;
+    case API_ENABLEMENU:
+    case API_CHECKMENU:
+        c->r[0]=0xffffffffuL;
+        n=api==API_ENABLEMENU?MENU_GRAYED|MENU_DISABLED:MENU_CHECKED;
+        if(!window_live||(a[2]&~(U32)(MENU_BYPOSITION|n))||
+           !(mi=menu_item(a[0],a[1],(unsigned)a[2])))return 0;
+        c->r[0]=mi->flags&n;
+        mi->flags=(mi->flags&~n)|((unsigned)a[2]&n);
+        w32_menu_refresh();return 0;
     case API_LOADSTRING:
         c->r[0]=0;n=0;
         if(a[0]!=image||!a[2]||!a[3]||a[3]>0x7fffffffuL)return 0;
@@ -1214,17 +1287,17 @@ static const char *win_api(struct cpu *c, unsigned api, U32 *a)
         else if(a[1]==32514uL)c->r[0]=CURSOR_WAIT;
         return 0;
     case API_REGISTEREX:
-        /* Exact i386 WNDCLASSEXA, not a cast to WNDCLASSA. Class menus,
+        /* Exact i386 WNDCLASSEXA, not a cast to WNDCLASSA. Numeric single-level class menus are supported;
            icons, extra storage and special class styles are not supplied. */
         p=GUI_IN(a[0],48);
         c->r[0]=0;
         if(!p||window_proc||r32(p)!=48||r32(p+4)||r32(p+12)||r32(p+16)||
            r32(p+20)!=image||r32(p+24)||!cursor_known(r32(p+28))||
            (r32(p+32)!=6&&r32(p+32)!=STOCK_BLACK_BRUSH&&r32(p+32)!=STOCK_WHITE_BRUSH)||
-           r32(p+36)||r32(p+44)||!guest_string(r32(p+40),class_name,sizeof class_name))
+           r32(p+36)>65535uL||r32(p+44)||!guest_string(r32(p+40),class_name,sizeof class_name))
             return "unsupported WNDCLASSEXA";
         if(r32(p+8)<image||!CODE_CONTAINS(r32(p+8)-image))return "invalid window procedure";
-        window_proc=r32(p+8);class_cursor=r32(p+28);
+        window_proc=r32(p+8);class_cursor=r32(p+28);class_menu_id=(unsigned)r32(p+36);
         class_background=r32(p+32)==STOCK_BLACK_BRUSH?0:0xffffffuL;
         c->r[0]=1;return 0;
 #endif
@@ -1233,25 +1306,49 @@ static const char *win_api(struct cpu *c, unsigned api, U32 *a)
         c->r[0] = 0;
         if (!p || window_proc || r32(p) || r32(p+8) || r32(p+12) ||
             r32(p+16)!=image || r32(p+20) || r32(p+24) || (r32(p+28)!=6 && r32(p+28)!=STOCK_BLACK_BRUSH && r32(p+28)!=STOCK_WHITE_BRUSH) ||
-            r32(p+32) || !guest_string(r32(p+36),class_name,sizeof class_name))
+#ifdef W32_WIDE_GUI
+            r32(p+32)>65535uL ||
+#else
+            r32(p+32) ||
+#endif
+            !guest_string(r32(p+36),class_name,sizeof class_name))
             return "unsupported WNDCLASSA";
         if (r32(p+4) < image || !CODE_CONTAINS(r32(p+4)-image))
             return "invalid window procedure";
         window_proc = r32(p+4);
 #ifdef W32_WIDE_GUI
-        class_cursor=CURSOR_DEFAULT;
+        class_cursor=CURSOR_DEFAULT;class_menu_id=(unsigned)r32(p+32);
 #endif
         class_background=r32(p+28)==STOCK_BLACK_BRUSH?0:0xffffffuL;
         c->r[0] = 1;
         return 0;
     case API_CREATE:
         c->r[0] = 0;
+#ifdef W32_WIDE_GUI
+        if(window_live&&a[8]==HWND_ONE&&guest_string(a[1],name,sizeof name)&&
+           (!strcmp(name,"EDIT")||!strcmp(name,"Edit")||!strcmp(name,"edit"))) {
+            if(edit_ever||destroying||painting||common_live||a[0]||a[3]!=EDIT_STYLE||
+               a[4]>winw||a[5]>winh||a[6]<48||a[7]<22||
+               a[6]>winw-a[4]||a[7]>winh-a[5]||
+               !a[9]||a[9]>=0xf000uL||a[10]!=image||a[11])
+                return "unsupported owned EDIT window";
+            wire[0]=0;
+            if(a[2]&&!guest_ansi(a[2],(char *)wire,sizeof wire))return "invalid EDIT initial text";
+            if(!edit_replace((const char *)wire))return "unsupported EDIT initial text";
+            edit.id=(unsigned)a[9];edit.width=(unsigned)a[6];edit.height=(unsigned)a[7];
+            if(!w32_edit_open(&edit,(int)a[4],(int)a[5],(int)a[6],(int)a[7]))return 0;
+            edit_live=edit_ever=1;c->r[0]=EDIT_HWND;return 0;
+        }
+#endif
         if (window_live || !window_proc || a[0] || (a[3]!=0x00c80000uL && a[3]!=0x00ca0000uL) ||
             a[4]>1024 || a[5]>1024 || a[6]<128 || a[6]>1024 ||
             a[7]<80 || a[7]>768 || a[8] || a[9] || a[10]!=image || a[11] ||
             !guest_string(a[1],name,sizeof name) || strcmp(name,class_name) ||
             !guest_string(a[2],title,sizeof title))
             return "unsupported CreateWindowExA";
+#ifdef W32_WIDE_GUI
+        if(!menu_load(class_menu_id))return "invalid or unsupported RT_MENU resource";
+#endif
 #ifdef W32_NANOX
         if (!w32_window_open(title,(int)a[4],(int)a[5],(int)a[6],(int)a[7],class_background))
             return 0;
@@ -1259,6 +1356,9 @@ static const char *win_api(struct cpu *c, unsigned api, U32 *a)
         return "CreateWindowExA: Nano-X backend unavailable";
 #endif
 #ifdef W32_WIDE_GUI
+        if(class_menu.count&&!w32_menu_attach(&class_menu)) {
+            w32_window_close();class_menu.count=0;return "class menu does not fit this window";
+        }
         if(class_cursor!=CURSOR_DEFAULT&&(!w32_window_cursor_kind(cursor_kind(class_cursor)))) {
             w32_window_close();return "Nano-X class cursor assignment failed";
         }
@@ -1268,9 +1368,15 @@ static const char *win_api(struct cpu *c, unsigned api, U32 *a)
 #endif
         winw = (unsigned)a[6] - 4u;
         winh = (unsigned)a[7] - 24u;
+#ifdef W32_WIDE_GUI
+        if(class_menu.count)winh-=MENU_HEIGHT;
+#endif
         /* CREATESTRUCTA in read-only interpreted scratch memory. */
         for (i = 0; i < sizeof create_struct; ++i) create_struct[i]=0;
         w32(create_struct+4,image);
+#ifdef W32_WIDE_GUI
+        if(class_menu.count)w32(create_struct+8,MENU_FIRST);
+#endif
         w32(create_struct+16,a[7]); w32(create_struct+20,a[6]);
         w32(create_struct+24,a[5]); w32(create_struct+28,a[4]);
         w32(create_struct+32,a[3]); w32(create_struct+36,a[2]);
@@ -1341,6 +1447,7 @@ static const char *win_api(struct cpu *c, unsigned api, U32 *a)
         if(pending_char) {
 #ifdef W32_WIDE_GUI
             m=pending_char_message;pending_char_message=0;
+            target=pending_char_hwnd;pending_char_hwnd=0;mods=pending_char_mods;pending_char_mods=0;
 #else
             m=WM_CHAR;
 #endif
@@ -1358,7 +1465,7 @@ static const char *win_api(struct cpu *c, unsigned api, U32 *a)
         else {
             do {
 #ifdef W32_WIDE_GUI
-                if(!w32_window_event(&m,&key,&character,&mods))return "Nano-X event failure";
+                if(!w32_window_event(&m,&key,&character,&mods,&target))return "Nano-X event failure";
 #else
                 if(!w32_window_event(&m,&key,&character))return "Nano-X event failure";
 #endif
@@ -1370,27 +1477,36 @@ static const char *win_api(struct cpu *c, unsigned api, U32 *a)
 #endif
         last_msg=m; last_wp=key;
 #ifdef W32_WIDE_GUI
-        last_lp=w32_key_lparam(m);
+        last_lp=m==WM_INITMENUPOPUP?(U32)(key-MENU_FIRST-1u):w32_key_lparam(m);
 #else
         last_lp=(m==WM_KEYDOWN||m==WM_CHAR)?1uL:0uL;
 #endif
         last_char=character;
 #ifdef W32_WIDE_GUI
-        last_mods=mods;
+        last_mods=mods;last_hwnd=target;
+        w32(p,last_hwnd);
+#else
+        w32(p,HWND_ONE);
 #endif
-        w32(p,HWND_ONE); w32(p+4,last_msg); w32(p+8,last_wp); w32(p+12,last_lp);GUI_COMMIT(a[0],28);
+        w32(p+4,last_msg); w32(p+8,last_wp); w32(p+12,last_lp);GUI_COMMIT(a[0],28);
         dispatchable=1;
         c->r[0] = 1;
         return 0;
     case API_TRANSLATE:
         p=GUI_IN(a[0],28);
-        if(!window_live||!dispatchable||!p||c->depth||r32(p)!=HWND_ONE||
+        if(!window_live||!dispatchable||!p||c->depth||
+#ifdef W32_WIDE_GUI
+           r32(p)!=last_hwnd||
+#else
+           r32(p)!=HWND_ONE||
+#endif
            r32(p+4)!=last_msg||r32(p+8)!=last_wp||r32(p+12)!=last_lp)
             return "unsupported TranslateMessage";
         c->r[0]=0;
 #ifdef W32_WIDE_GUI
         if((last_msg==WM_KEYDOWN||last_msg==WM_SYSKEYDOWN)&&last_char&&!pending_char) {
             pending_char_message=last_msg==WM_SYSKEYDOWN?WM_SYSCHAR:WM_CHAR;
+            pending_char_hwnd=last_hwnd;pending_char_mods=last_mods;
 #else
         if(last_msg==WM_KEYDOWN&&last_char&&!pending_char) {
 #endif
@@ -1413,10 +1529,32 @@ static const char *win_api(struct cpu *c, unsigned api, U32 *a)
         return start_callback(c,CB_UPDATE,WM_PAINT,0,0)?0:"cannot synchronously dispatch UpdateWindow";
     case API_DISPATCH:
         p = GUI_IN(a[0],28);
-        if (!window_live || !dispatchable || !p || c->depth || r32(p)!=HWND_ONE ||
+        if (!window_live || !dispatchable || !p || c->depth ||
+#ifdef W32_WIDE_GUI
+            r32(p)!=last_hwnd ||
+#else
+            r32(p)!=HWND_ONE ||
+#endif
             r32(p+4)!=last_msg || r32(p+8)!=last_wp || r32(p+12)!=last_lp)
             return "unsupported DispatchMessageA";
         dispatchable=0;
+#ifdef W32_WIDE_GUI
+        if(last_hwnd==EDIT_HWND) {
+            c->r[0]=0;
+            if(!edit_live)return "stale EDIT message";
+            if(last_msg==WM_KEYDOWN&&!last_mods) {
+                if(edit_navigation((unsigned)last_wp))w32_edit_redraw();
+            } else if(last_msg==WM_CHAR&&!(last_mods&(8u|16u|0x8000u))) {
+                pen=edit_char((unsigned)last_wp);
+                if(pen) {
+                    n=pen>0?EN_UPDATE:EN_MAXTEXT;
+                    return start_callback(c,pen>0?CB_EDIT_UPDATE:CB_EDIT_LIMIT,
+                        WM_COMMAND,((U32)n<<16)|edit.id,EDIT_HWND)?0:"cannot notify edit owner";
+                }
+            }
+            return 0;
+        }
+#endif
         return start_callback(c,CB_DISPATCH,last_msg,last_wp,last_lp) ? 0 :
             "cannot dispatch window message";
     case API_BEGINPAINT:
@@ -1469,6 +1607,13 @@ static const char *win_api(struct cpu *c, unsigned api, U32 *a)
         common_live=0;c->r[0]=1;return 0;
     case API_CLIENTRECT:
         c->r[0]=0;
+#ifdef W32_WIDE_GUI
+        if(edit_live&&a[0]==EDIT_HWND) {
+            p=GUI_OUT(a[1],16);if(!p)return "invalid EDIT client RECT";
+            w32(p,0);w32(p+4,0);w32(p+8,edit.width-2u);w32(p+12,edit.height-2u);
+            GUI_COMMIT(a[1],16);c->r[0]=1;return 0;
+        }
+#endif
         if (!window_live || a[0]!=HWND_ONE) return 0;
         p=GUI_OUT(a[1],16);
         if (!p) return "invalid GetClientRect RECT";
@@ -1864,6 +2009,12 @@ static const char *win_api(struct cpu *c, unsigned api, U32 *a)
         /* Default WM_CLOSE follows DestroyWindow. */
         /* fall through */
     case API_DESTROY:
+#ifdef W32_WIDE_GUI
+        if(edit_live&&a[0]==EDIT_HWND) {
+            if(destroying||painting||common_live)return "invalid DestroyWindow for EDIT";
+            w32_edit_close();edit_live=0;c->r[0]=1;return 0;
+        }
+#endif
         if (!window_live || a[0]!=HWND_ONE || destroying || painting || common_live)
             return "unsupported DestroyWindow";
         destroying=1;

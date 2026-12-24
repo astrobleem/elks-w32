@@ -10,6 +10,20 @@ static GR_GC_ID gc;
 static GR_CURSOR_ID transparent_cursor;
 #if defined(W32_ELKS_WIDE) && defined(W32_NANOX)
 static GR_CURSOR_ID ibeam_cursor,wait_cursor;
+#include "menu-nx.h"
+#include "edit-nx.h"
+static struct w32_menu *active_menu;
+static struct w32_edit *active_edit;
+static GR_WINDOW_ID edit_window;
+static unsigned edit_cols,edit_rows,edit_cellw,edit_cellh,edit_viewx,edit_viewy;
+static unsigned focus_before_popup;
+static GR_WINDOW_ID popup_window;
+static int popup_index=-1,pending_popup=-1,menu_x[MENU_TOP_MAX+1u],popup_w[MENU_TOP_MAX];
+static int client_top=22;
+#define CLIENT_TOP client_top
+static void menu_close_popup(void);
+#else
+#define CLIENT_TOP 22
 #endif
 static int display_open, held_valid;
 static GR_EVENT held_event;
@@ -55,6 +69,130 @@ static void text(int x, int y, const char *s, unsigned n)
 {
     GrText(win, gc, x, y, (void *)s, n, GR_TFASCII | GR_TFTOP);
 }
+#if defined(W32_ELKS_WIDE) && defined(W32_NANOX)
+#define MENU_ROW_HEIGHT 16
+/* Mnemonic markers are omitted from this mouse-only renderer. Preserve
+   escaped literal ampersands; a tab is rendered as ordinary spacing. */
+static unsigned menu_text(const char *in,char *out)
+{
+    unsigned n=0,i;
+    for(i=0;in[i];++i) {
+        if(in[i]=='&'){if(in[i+1]!='&')continue;++i;}
+        out[n++]=in[i]=='\t'?' ':in[i];
+    }
+    out[n]=0;return n;
+}
+static void menu_draw_bar(void)
+{
+    unsigned i,n;
+    char label[MENU_LABEL_MAX+1u];
+    if(!active_menu)return;
+    w32_gdi_font(0);use_background(0);
+    color(GR_RGB(192,192,192));
+    GrFillRect(win,gc,2,22,ww-4,MENU_HEIGHT);
+    for(i=0;i<active_menu->count;++i) {
+        if((int)i==popup_index) {
+            color(GR_RGB(0,0,128));
+            GrFillRect(win,gc,menu_x[i],22,menu_x[i+1]-menu_x[i],MENU_HEIGHT-1);
+            color(WHITE);
+        } else color(BLACK);
+        n=menu_text(active_menu->popup[i].caption.label,label);
+        text(menu_x[i]+7,24,label,n);
+    }
+    color(BLACK);GrFillRect(win,gc,2,22+MENU_HEIGHT-1,ww-4,1);
+}
+static void menu_draw_popup(void)
+{
+    unsigned i,n;
+    int y,w;
+    struct w32_menu_popup *p;
+    char label[MENU_LABEL_MAX+1u];
+    if(!popup_window||popup_index<0)return;
+    p=&active_menu->popup[popup_index];w=popup_w[popup_index];
+    w32_gdi_font(0);use_background(0);
+    color(GR_RGB(192,192,192));
+    GrFillRect(popup_window,gc,0,0,w,p->count*MENU_ROW_HEIGHT+2);
+    color(BLACK);GrRect(popup_window,gc,0,0,w,p->count*MENU_ROW_HEIGHT+2);
+    for(i=0;i<p->count;++i) {
+        struct w32_menu_item *r=&p->row[i];
+        y=1+(int)i*MENU_ROW_HEIGHT;
+        if(!r->id) {
+            color(GR_RGB(128,128,128));GrFillRect(popup_window,gc,4,y+7,w-8,1);
+            color(WHITE);GrFillRect(popup_window,gc,4,y+8,w-8,1);
+            continue;
+        }
+        color(r->flags&MENU_GRAYED?GR_RGB(128,128,128):BLACK);
+        if(r->flags&MENU_CHECKED) {
+            GrLine(popup_window,gc,5,y+8,8,y+11);
+            GrLine(popup_window,gc,8,y+11,13,y+5);
+        }
+        n=menu_text(r->label,label);
+        GrText(popup_window,gc,18,y+1,label,n,GR_TFASCII|GR_TFTOP);
+    }
+}
+void w32_menu_refresh(void)
+{
+    if(!popup_window)return;
+    menu_draw_popup();w32_window_flush();
+}
+static void menu_close_popup(void)
+{
+    pending_popup=-1;
+    if(!popup_window)return;
+    GrDestroyWindow(popup_window);popup_window=0;popup_index=-1;
+    if(focus_before_popup==EDIT_HWND&&edit_window)
+        GrSetFocus(edit_window);
+    else GrSetFocus(win);
+    menu_draw_bar();w32_edit_redraw();w32_window_flush();
+}
+static int menu_open_popup(unsigned i)
+{
+    GR_WINDOW_INFO info;
+    int x=menu_x[i],w=popup_w[i],h=2+MENU_ROW_HEIGHT*active_menu->popup[i].count;
+    menu_close_popup();focus_before_popup=w32_window_focus();
+    if(x+w>ww-2)x=ww-2-w;
+    popup_window=GrNewWindow(win,x,CLIENT_TOP,w,h,0,GR_RGB(192,192,192),BLACK);
+    if(!popup_window)return 0;
+    popup_index=(int)i;
+    GrSelectEvents(popup_window,GR_EVENT_MASK_EXPOSURE|GR_EVENT_MASK_BUTTON_DOWN|GR_EVENT_MASK_BUTTON_UP|
+                                 GR_EVENT_MASK_KEY_DOWN|GR_EVENT_MASK_KEY_UP);
+    GrMapWindow(popup_window);menu_draw_bar();menu_draw_popup();
+    GrFlush();GrGetWindowInfo(popup_window,&info);
+    if(info.wid!=popup_window||!info.mapped){menu_close_popup();return 0;}
+    return 1;
+}
+int w32_menu_present(void)
+{
+    int i=pending_popup;
+    pending_popup=-1;
+    if(i<0)return 1;
+    return win&&active_menu&&(unsigned)i<active_menu->count&&menu_open_popup((unsigned)i);
+}
+int w32_menu_attach(struct w32_menu *menu)
+{
+    unsigned i,j,n,w,h,wide;
+    char label[MENU_LABEL_MAX+1u];
+    if(!win||!menu||!menu->count||menu->count>MENU_TOP_MAX)return 0;
+    menu_x[0]=2;
+    for(i=0;i<menu->count;++i) {
+        struct w32_menu_popup *p=&menu->popup[i];
+        n=menu_text(p->caption.label,label);
+        if(!n||!w32_gdi_text_size(0,label,n,&w,&h)||h>MENU_ROW_HEIGHT)return 0;
+        menu_x[i+1]=menu_x[i]+(int)w+14;
+        if(menu_x[i+1]>ww-2||!p->count||p->count>MENU_ROW_MAX||
+           (int)p->count*MENU_ROW_HEIGHT+2>wh-24-MENU_HEIGHT)return 0;
+        wide=72;
+        for(j=0;j<p->count;++j) {
+            n=menu_text(p->row[j].label,label);if(!n)continue;
+            if(!w32_gdi_text_size(0,label,n,&w,&h)||h>MENU_ROW_HEIGHT)return 0;
+            if(w+24u>wide)wide=w+24u;
+        }
+        if(wide>(unsigned)(ww-4))return 0;
+        popup_w[i]=(int)wide;
+    }
+    active_menu=menu;client_top=22+MENU_HEIGHT;return 1;
+}
+#endif
 int w32_display_open(void)
 {
     GR_SCREEN_INFO si;
@@ -68,7 +206,8 @@ int w32_display_open(void)
     GrSetGCUseBackground(gc,GR_FALSE);
     text_opaque=0;text_bg_valid=0;active_font=0;fixed_font=0;held_valid=0;transparent_cursor=0;
 #if defined(W32_ELKS_WIDE) && defined(W32_NANOX)
-    ibeam_cursor=wait_cursor=0;
+    ibeam_cursor=wait_cursor=0;popup_window=0;popup_index=pending_popup=-1;
+    active_menu=0;client_top=22;active_edit=0;edit_window=0;focus_before_popup=0;
 #endif
     palette_valid=pixel_valid=0;
     memset(font_metrics,0,sizeof font_metrics);
@@ -109,12 +248,18 @@ int w32_window_show(void)
     GrMapWindow(win);
     GrSetFocus(win);
     GrFlush();GrGetWindowInfo(win,&info);
+#if defined(W32_ELKS_WIDE) && defined(W32_NANOX)
+    if(info.wid==win&&info.mapped)w32_edit_redraw();
+#endif
     return info.wid==win&&info.mapped;
 }
 int w32_window_minimize(void)
 {
     GR_WINDOW_INFO info;
     if(!win)return 0;
+#if defined(W32_ELKS_WIDE) && defined(W32_NANOX)
+    menu_close_popup();
+#endif
     GrUnmapWindow(win);
     GrFlush();GrGetWindowInfo(win,&info);
     return info.wid==win&&!info.mapped;
@@ -151,6 +296,111 @@ int w32_window_cursor_kind(unsigned kind)
     GrFlush();GrGetWindowInfo(win,&info);
     return info.wid==win&&info.cursor==wanted;
 }
+/* The built-in child owns only this Nano-X window. Guest text stays
+ * in the fixed runtime model. The caret follows actual focus; no OS-wide
+ * focus, process creation, input hook or external window discovery. */
+unsigned w32_window_focus(void)
+{
+    GR_WINDOW_ID focused;
+    if(!win)return 0;
+    focused=GrGetFocus();
+    if(edit_window&&focused==edit_window)return EDIT_HWND;
+    return focused==win?1u:0;
+}
+static void edit_click(int x,int y)
+{
+    unsigned row=edit_viewy,col=edit_viewx,start=0,end;
+    if(!active_edit)return;
+    if(y>2)row+=(unsigned)(y-2)/edit_cellh;
+    if(x>3)col+=((unsigned)(x-3)+edit_cellw/2u)/edit_cellw;
+    while(row&&start<active_edit->len) {
+        while(start<active_edit->len&&active_edit->text[start]!='\r')++start;
+        if(start<active_edit->len){start+=2u;--row;}
+    }
+    end=start;
+    while(end<active_edit->len&&active_edit->text[end]!='\r')++end;
+    active_edit->caret=start+(col<end-start?col:end-start);
+}
+int w32_window_set_focus(unsigned wanted)
+{
+    GR_WINDOW_ID w;
+    if(!win||(wanted!=1u&&(wanted!=EDIT_HWND||!edit_window)))return 0;
+    w=wanted==EDIT_HWND?edit_window:win;
+    GrSetFocus(w);GrFlush();
+    if(GrGetFocus()!=w)return 0;
+    w32_edit_redraw();return 1;
+}
+void w32_edit_redraw(void)
+{
+    unsigned i,cr=0,cc=0,row=0,start=0,end,n,focused;
+    int x,y;
+    if(!edit_window||!active_edit)return;
+    /* Derive logical line and column from canonical CRLF text. */
+    for(i=0;i<active_edit->caret;++i) {
+        if(active_edit->text[i]=='\r'){++cr;cc=0;++i;}
+        else ++cc;
+    }
+    if(cc<edit_viewx)edit_viewx=cc;
+    else if(cc>=edit_viewx+edit_cols)edit_viewx=cc-edit_cols+1u;
+    if(cr<edit_viewy)edit_viewy=cr;
+    else if(cr>=edit_viewy+edit_rows)edit_viewy=cr-edit_rows+1u;
+    if(!w32_gdi_font(1))return;
+    use_background(0);
+    color(WHITE);GrFillRect(edit_window,gc,0,0,active_edit->width,active_edit->height);
+    color(BLACK);GrRect(edit_window,gc,0,0,active_edit->width,active_edit->height);
+    while(start<=active_edit->len) {
+        end=start;
+        while(end<active_edit->len&&active_edit->text[end]!='\r')++end;
+        if(row>=edit_viewy&&row<edit_viewy+edit_rows&&end-start>edit_viewx) {
+            n=end-start-edit_viewx;if(n>edit_cols)n=edit_cols;
+            y=2+(int)(row-edit_viewy)*edit_cellh;
+            GrText(edit_window,gc,3,y,active_edit->text+start+edit_viewx,n,GR_TFASCII|GR_TFTOP);
+        }
+        if(end>=active_edit->len||row+1u>=edit_viewy+edit_rows)break;
+        start=end+2u;++row;
+    }
+    focused=w32_window_focus();
+    if(focused==EDIT_HWND&&cr>=edit_viewy&&cr<edit_viewy+edit_rows&&
+       cc>=edit_viewx&&cc<edit_viewx+edit_cols) {
+        x=3+(int)(cc-edit_viewx)*edit_cellw;
+        y=2+(int)(cr-edit_viewy)*edit_cellh;
+        GrFillRect(edit_window,gc,x,y,1,edit_cellh);
+    }
+    w32_window_flush();
+}
+int w32_edit_open(struct w32_edit *model,int x,int y,int w,int h)
+{
+    struct w32_text_metrics m;
+    GR_WINDOW_INFO info;
+    if(edit_window||!win||!model||x<0||y<0||w<48||h<22||
+       x+w>ww-4||y+h>wh-2-CLIENT_TOP||!w32_gdi_text_metrics(1,&m)||
+       !m.maximum||!m.height)return 0;
+    edit_cellw=m.maximum;edit_cellh=m.height;
+    edit_cols=(unsigned)(w-6)/edit_cellw;
+    edit_rows=(unsigned)(h-4)/edit_cellh;
+    if(!edit_cols||!edit_rows)return 0;
+    edit_window=GrNewWindow(win,x+2,y+CLIENT_TOP,w,h,0,WHITE,BLACK);
+    if(!edit_window)return 0;
+    active_edit=model;edit_viewx=edit_viewy=0;
+    if(!ibeam_cursor)ibeam_cursor=GrNewCursor(16,16,7,7,WHITE,BLACK,ibeam_bits,ibeam_bits);
+    if(!ibeam_cursor){w32_edit_close();return 0;}
+    GrSetWindowCursor(edit_window,ibeam_cursor);
+    GrSelectEvents(edit_window,GR_EVENT_MASK_EXPOSURE|GR_EVENT_MASK_BUTTON_DOWN|
+                    GR_EVENT_MASK_BUTTON_UP|GR_EVENT_MASK_KEY_DOWN|GR_EVENT_MASK_KEY_UP|
+                    GR_EVENT_MASK_FOCUS_IN|GR_EVENT_MASK_FOCUS_OUT);
+    GrMapWindow(edit_window);GrFlush();GrGetWindowInfo(edit_window,&info);
+    if(info.wid!=edit_window||!info.mapped){w32_edit_close();return 0;}
+    return 1;
+}
+void w32_edit_close(void)
+{
+    unsigned focused;
+    if(!edit_window)return;
+    focused=w32_window_focus();
+    GrDestroyWindow(edit_window);edit_window=0;active_edit=0;
+    if(focused==EDIT_HWND&&win)GrSetFocus(win);
+    w32_window_flush();
+}
 #else
 int w32_window_cursor(int hide)
 {
@@ -186,7 +436,7 @@ int w32_window_take_exposure(void)
 }
 #include "key-event.h"
 #if defined(W32_ELKS_WIDE) && defined(W32_NANOX)
-int w32_window_event(unsigned *msg, unsigned *key, unsigned *character,unsigned *mods)
+int w32_window_event(unsigned *msg, unsigned *key, unsigned *character,unsigned *mods,unsigned *target)
 #else
 int w32_window_event(unsigned *msg, unsigned *key, unsigned *character)
 #endif
@@ -194,7 +444,7 @@ int w32_window_event(unsigned *msg, unsigned *key, unsigned *character)
     GR_EVENT ev;
     *character=0;
 #if defined(W32_ELKS_WIDE) && defined(W32_NANOX)
-    *mods=0;
+    *mods=0;*target=1u;
 #endif
     for (;;) {
         if(held_valid){ev=held_event;held_valid=0;}
@@ -224,11 +474,74 @@ int w32_window_event(unsigned *msg, unsigned *key, unsigned *character)
             return 1;
         }
 #if defined(W32_ELKS_WIDE) && defined(W32_NANOX)
+        if(edit_window&&ev.type==GR_EVENT_TYPE_EXPOSURE&&ev.exposure.wid==edit_window) {
+            w32_edit_redraw();continue;
+        }
+        if(edit_window&&(ev.type==GR_EVENT_TYPE_FOCUS_IN||ev.type==GR_EVENT_TYPE_FOCUS_OUT)&&
+           ev.general.wid==edit_window) {
+            w32_edit_redraw();continue;
+        }
+        if(edit_window&&ev.type==GR_EVENT_TYPE_BUTTON_UP&&ev.button.wid==edit_window&&
+           (ev.button.changebuttons&GR_BUTTON_L)) {
+            menu_close_popup();
+            if(ev.button.x<0||ev.button.y<0||
+               ev.button.x>=(int)active_edit->width||ev.button.y>=(int)active_edit->height)continue;
+            edit_click(ev.button.x,ev.button.y);
+            if(!w32_window_set_focus(EDIT_HWND))return 0;
+            continue;
+        }
+        if(active_menu) {
+            if(popup_window&&ev.type==GR_EVENT_TYPE_EXPOSURE&&ev.exposure.wid==popup_window) {
+                menu_draw_popup();w32_window_flush();continue;
+            }
+            if(popup_window&&(ev.type==GR_EVENT_TYPE_KEY_DOWN||ev.type==GR_EVENT_TYPE_KEY_UP)&&
+               (ev.keystroke.wid==win||ev.keystroke.wid==popup_window||
+                (edit_window&&ev.keystroke.wid==edit_window))) {
+                /* The supported mouse-only menu consumes keys while open;
+                   Escape cancels. Do not route them into the client. */
+                if(ev.type==GR_EVENT_TYPE_KEY_DOWN&&ev.keystroke.ch==MWKEY_ESCAPE)
+                    menu_close_popup();
+                continue;
+            }
+            if(ev.type==GR_EVENT_TYPE_BUTTON_UP&&(ev.button.changebuttons&GR_BUTTON_L)) {
+                if(popup_window&&ev.button.wid==popup_window) {
+                    int y=ev.button.y-1;
+                    struct w32_menu_popup *p=&active_menu->popup[popup_index];
+                    if(ev.button.x<0||ev.button.x>=popup_w[popup_index]||
+                       y<0||y>=(int)p->count*MENU_ROW_HEIGHT) {
+                        menu_close_popup();continue;
+                    }
+                    if((unsigned)(y/MENU_ROW_HEIGHT)<p->count) {
+                        struct w32_menu_item *r=&p->row[y/MENU_ROW_HEIGHT];
+                        if(r->id&&!(r->flags&(MENU_GRAYED|MENU_DISABLED))) {
+                            *key=r->id;*msg=0x0111;menu_close_popup();return 1;
+                        }
+                    }
+                    continue;
+                }
+                if(ev.button.wid==win) {
+                    unsigned i;
+                    if(ev.button.y>=22&&ev.button.y<CLIENT_TOP) {
+                        for(i=0;i<active_menu->count;++i)
+                            if(ev.button.x>=menu_x[i]&&ev.button.x<menu_x[i+1])break;
+                        if(i<active_menu->count&&(int)i!=popup_index) {
+                            /* Give the owner WM_INITMENUPOPUP before mapping
+                               the child, so dynamic item state is visible at first paint. */
+                            menu_close_popup();pending_popup=(int)i;
+                            *msg=0x0117;*key=MENU_FIRST+1u+i;return 1;
+                        }
+                        menu_close_popup();continue;
+                    }
+                    menu_close_popup();
+                }
+            }
+        }
         if((ev.type==GR_EVENT_TYPE_KEY_DOWN||ev.type==GR_EVENT_TYPE_KEY_UP)&&
-           ev.keystroke.wid==win&&translate_key_event((unsigned)ev.type,ev.keystroke.ch,msg,key,character)) {
+           (ev.keystroke.wid==win||(edit_window&&ev.keystroke.wid==edit_window))&&translate_key_event((unsigned)ev.type,ev.keystroke.ch,msg,key,character)) {
             /* Only server-reported modifier flags, never inferred from the
                printable character. Internal bits match ACCEL flags. */
             unsigned kmod=ev.keystroke.modifiers;
+            if(edit_window&&ev.keystroke.wid==edit_window)*target=EDIT_HWND;
             if(kmod&MWKMOD_SHIFT)*mods|=4u;
             if(kmod&MWKMOD_CTRL)*mods|=8u;
             if(kmod&MWKMOD_ALT)*mods|=16u;
@@ -272,18 +585,21 @@ void w32_window_beginpaint(int erase,unsigned long background)
     GrFillRect(win,gc,ww-2,22,2,wh-24);
     if(erase) {
         color(GR_RGB(background&255u,(background>>8)&255u,(background>>16)&255u));
-        GrFillRect(win,gc,2,22,ww-4,wh-24);
+        GrFillRect(win,gc,2,CLIENT_TOP,ww-4,wh-2-CLIENT_TOP);
     }
     color(BLACK); GrRect(win, gc, 0, 0, ww, wh);
     color(GR_RGB(0,0,128)); GrFillRect(win,gc,2,2,ww-4,19);
     color(WHITE); text(8,5,caption,strlen(caption));
     color(GR_RGB(192,192,192)); GrFillRect(win,gc,ww-20,3,16,16);
     color(BLACK); text(ww-16,4,"X",1);
+#if defined(W32_ELKS_WIDE) && defined(W32_NANOX)
+    menu_draw_bar();
+#endif
 }
 void w32_window_fill(int l,int t,int r,int b,unsigned long cref)
 {
     color(GR_RGB(cref&255u,(cref>>8)&255u,(cref>>16)&255u));
-    GrFillRect(win,gc,l+2,t+22,r-l,b-t);
+    GrFillRect(win,gc,l+2,t+CLIENT_TOP,r-l,b-t);
 }
 int w32_bitmap_create(int w,int h)
 {
@@ -298,7 +614,7 @@ void w32_bitmap_fill(int l,int t,int r,int b,unsigned long cref)
 }
 void w32_bitmap_blt(int x,int y,int w,int h,int sx,int sy)
 {
-    GrCopyArea(win,gc,x+2,y+22,w,h,bitmap,sx,sy,GR_MODE_COPY);
+    GrCopyArea(win,gc,x+2,y+CLIENT_TOP,w,h,bitmap,sx,sy,GR_MODE_COPY);
 }
 void w32_bitmap_destroy(void)
 {
@@ -319,6 +635,12 @@ void w32_window_endpaint(void)
 void w32_window_close(void)
 {
     if (!display_open) return;
+#if defined(W32_ELKS_WIDE) && defined(W32_NANOX)
+    if(popup_window)GrDestroyWindow(popup_window);
+    popup_window=0;popup_index=pending_popup=-1;active_menu=0;client_top=22;
+    if(edit_window)GrDestroyWindow(edit_window);
+    edit_window=0;active_edit=0;focus_before_popup=0;
+#endif
     if(win)GrDestroyWindow(win);
     if(transparent_cursor)GrDestroyCursor(transparent_cursor);
 #if defined(W32_ELKS_WIDE) && defined(W32_NANOX)
@@ -341,7 +663,7 @@ static GR_COLOR gdi_rgb(unsigned long cref)
 }
 static void line_pixels(int mem,int x,int y,int tx,int ty,unsigned long pc)
 {
-    int ox=mem?0:2,oy=mem?0:22;
+    int ox=mem?0:2,oy=mem?0:CLIENT_TOP;
     GR_DRAW_ID target=shape_target(mem);
     int dx=tx>x?tx-x:x-tx,dy=ty>y?ty-y:y-ty;
     int sx=x<tx?1:-1,sy=y<ty?1:-1,err=dx-dy,e2,from;
@@ -388,13 +710,13 @@ void w32_gdi_patblt(int mem,int x,int y,int w,int h,unsigned long cref,int xormo
 {
     if(xormode)GrSetGCMode(gc,GR_MODE_XOR);
     color(gdi_rgb(cref));
-    GrFillRect(shape_target(mem),gc,x+(mem?0:2),y+(mem?0:22),w,h);
+    GrFillRect(shape_target(mem),gc,x+(mem?0:2),y+(mem?0:CLIENT_TOP),w,h);
     if(xormode)GrSetGCMode(gc,GR_MODE_COPY);
 }
 void w32_gdi_rect(int mem,int l,int t,int r,int b,int pen,unsigned long pc,
                   int brush,unsigned long bc)
 {
-    int ox=mem?0:2, oy=mem?0:22;
+    int ox=mem?0:2, oy=mem?0:CLIENT_TOP;
     GR_DRAW_ID target=shape_target(mem);
     if (brush) {
         color(gdi_rgb(bc));
@@ -415,7 +737,7 @@ void w32_gdi_ellipse(int mem,int l,int t,int r,int b,int pen,unsigned long pc,
     unsigned w=(unsigned)(r-l),h=(unsigned)(b-t),x,y,left[128];
     unsigned long ww2=(unsigned long)w*w,hh2=(unsigned long)h*h,area=ww2*hh2;
     unsigned long yy,xx,limit;
-    int ox=mem?0:2,oy=mem?0:22;
+    int ox=mem?0:2,oy=mem?0:CLIENT_TOP;
     GR_DRAW_ID target=shape_target(mem);
     unsigned edge,interior,edge0,edge1;
     if (!pen&&!brush) return;
@@ -514,7 +836,7 @@ int w32_gdi_text(int mem,int fixed,int x,int y,char *s,unsigned n,
                  unsigned long fg,unsigned long bg,int opaque)
 {
     GR_DRAW_ID target=shape_target(mem);
-    int ox=mem?0:2,oy=mem?0:22;
+    int ox=mem?0:2,oy=mem?0:CLIENT_TOP;
     if (!w32_gdi_font(fixed)) return 0;
     if (opaque && fixed) {
         /* Opaque fixed text fills the complete measured character cells,
@@ -567,7 +889,7 @@ static unsigned polygon_crossings(const struct w32_point *p,unsigned n,int y,int
 void w32_gdi_polygon(int mem,const struct w32_point *p,unsigned n,int closed,
                      int pen,unsigned long pc,int brush,unsigned long bc)
 {
-    int lo=p[0].y,hi=p[0].y,y,offsetx=mem?0:2,offsety=mem?0:22;
+    int lo=p[0].y,hi=p[0].y,y,offsetx=mem?0:2,offsety=mem?0:CLIENT_TOP;
     int cross[32],previous[32],begin=0;
     unsigned i,count,old=0;
     GR_DRAW_ID target=shape_target(mem);
@@ -613,6 +935,6 @@ unsigned long w32_gdi_pixel(int mem,int x,int y,unsigned long cref)
         pixel_result=palette_rgb[last_pixel];pixel_request=cref;pixel_valid=1;
     }
     GrSetGCForegroundPixelVal(gc,last_pixel);
-    GrPoint(shape_target(mem),gc,x+(mem?0:2),y+(mem?0:22));
+    GrPoint(shape_target(mem),gc,x+(mem?0:2),y+(mem?0:CLIENT_TOP));
     return pixel_result;
 }

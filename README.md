@@ -10,7 +10,7 @@ It is not a native Win32 kernel, Wine replacement, Windows installation, or gene
 
 ## Try it
 
-The preview is source-only. Use a working protected-mode ELKS system with a compatible Nano-X server and client library. The current combined ELKS runner has been exercised in a 4 MiB 486 emulator with 640×480, 16-color VGA; no physical 386 qualification is claimed.
+The preview is source-only. Use a working protected-mode ELKS system with a compatible Nano-X server and client library. The current menu and EDIT examples run on the unchanged upstream protected-mode ELKS kernel at `da70efa` in a 4 MiB 486 emulator with 640×480, 16-color VGA. No physical 386 qualification is claimed.
 
 Build the original sample programs on a development machine with GNU C and binutils containing i386 PE linker support:
 
@@ -40,6 +40,15 @@ w32 /root/rally.exe
 
 The arithmetic sample deliberately exits with status 37. Press Enter to dismiss the message box. In the window sample, press a key to repaint and Esc to close. Paddle Rally is a tiny original game: Space serves, A and L move the paddle, and Esc exits. These are examples of the supported subset, not compatibility promises for unrelated Windows programs.
 
+### Menus and text entry
+
+The original PE32 `menu.exe`, `edit.exe`, `editlong.exe` and `editmenu.exe` examples exercise resource-based menu bars, mouse selection and a bounded multiline EDIT child control. The menu example shows checkmarks, disabled commands and separators. The edit examples exercise typing, Backspace, Return, Home/End, arrow movement and caret scrolling. These are compatibility witnesses with intentional input sequences, not general-purpose editors.
+
+![Original PE32 menu example](menu.png)
+![Original PE32 multiline EDIT and menu example](edit.png)
+
+*Actual VGA framebuffer captures from the current stock protected-mode ELKS run; the application creates and draws its own window through W32.*
+
 For a keyboard demonstration, run `w32 /root/navkeys.exe` and press Backspace, Tab, Return, Left, Right, Up, Down, Home, End, F1, F5, F11, Alt+B, then Esc. Each accepted step extends the cyan bar.
 
 The development-only host runner can validate the original sample admission, interpreter behavior and key/accelerator mapping without Nano-X:
@@ -60,13 +69,15 @@ The last program deliberately exits with status 93 after testing a large interpr
 - Keyboard presses and ASCII characters, Backspace/Tab/Return, arrows, Home/End, and tested F1/F5/F11. The server's reported Alt modifier drives system key/character messages. Limited numeric accelerator resources generate ordinary window commands.
 - Limited GDI brushes, pens, text, geometric shapes, bitmaps, raster operations, and common device contexts.
 - Initial command-line and startup-info APIs, a small movable local-memory subset, and bounded ASCII string resources.
+- One owned menu bar loaded from a standard numeric `RT_MENU` resource, with one level of dropdowns, mouse selection, checked/disabled state and menu commands.
+- One owned ASCII multiline EDIT child (up to 255 characters) with text APIs, keyboard editing, caret and focus, notifications, scrolling and menu-focus restoration.
 
 The protected-mode ELKS prototype has executed an independently generated 460,467-byte mapped console image, independent GUI and cross-bank buffer fixtures, and basic GDI and input examples. It rejects unknown instructions or imports rather than pretending they succeeded.
 
 ## What does not work yet
 
 - Many Win32 APIs and instruction forms, modern or large applications, DLL loading, general Windows multitasking or Windows system components.
-- Real Win95 Notepad and other stock Windows applications are not currently supported. Menus, edit controls, multiple windows, DLL loading and numerous APIs remain incomplete.
+- Real Win95 Notepad and other stock Windows applications are not currently supported. General multi-window/control support, nested menus, full edit behavior, DLL loading and many additional APIs remain incomplete.
 - The runner translates key-up events if the server supplies them, but the tested keyboard backend does not report releases. On that backend, Insert, Page Up/Down, Delete and F12 are not reliably distinguishable; W32 does not guess the missing key state. General game controls are therefore incomplete.
 - Other video modes, sound, networking, physical hardware, and release packaging are not qualified.
 
