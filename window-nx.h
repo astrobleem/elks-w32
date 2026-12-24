@@ -1,5 +1,6 @@
 #ifndef W32_WINDOW_NX_H
 #define W32_WINDOW_NX_H
+#include <stdint.h>
 int w32_display_open(void);
 unsigned w32_system_metric(unsigned index);
 int w32_window_open(const char *title, int x, int y, int w, int h, unsigned long background);
@@ -23,6 +24,9 @@ struct w32_geometry {
 };
 /* Query the Nano-X properties of the caller's own window/control only. */
 int w32_window_geometry(unsigned wanted,struct w32_geometry *g);
+/* 1 changed, 2 unchanged, 0 refused/restored, -1 unverified rollback. */
+int w32_window_default_geometry(uint32_t *g);
+int w32_window_resize(unsigned x,unsigned y,unsigned w,unsigned h);
 #else
 int w32_window_cursor(int hide);
 #endif

@@ -1009,7 +1009,7 @@ static struct post_queue posts;
 static unsigned posted_before_char;
 /* Independent opaque 32-bit values: never addresses used by the host. */
 static U32 parent_user_data,edit_user_data,dialog_proc;
-static unsigned dialog_destroying,modal_active,modal_ending,modal_focus,main_enable_busy;
+static unsigned dialog_destroying,modal_active,modal_ending,modal_focus,main_enable_busy,main_resize_busy;
 static U32 modal_result;
 #include "dialog-nx.h"
 #include "find-io.h"
@@ -1203,7 +1203,7 @@ static void close_window(void)
     last_mods=pending_char_message=last_hwnd=pending_char_hwnd=pending_char_mods=0;
     posts.head=posts.count=posted_before_char=0;
     class_menu.count=0;edit_live=edit_ever=0;edit_undo_clear();sysmenu_reset();
-    parent_user_data=edit_user_data=dialog_proc=0;dialog_destroying=modal_active=modal_ending=modal_focus=main_enable_busy=0;modal_result=0;w32_find_clear();
+    parent_user_data=edit_user_data=dialog_proc=0;dialog_destroying=modal_active=modal_ending=modal_focus=main_enable_busy=main_resize_busy=0;modal_result=0;w32_find_clear();
 #endif
     painting = 0; timer_period=0;common_live=display_dc_live=0;
     memdc_live=bitmap_live=bitmapw=bitmaph=bitmap_mono=0;
@@ -1211,7 +1211,7 @@ static void close_window(void)
 }
 enum continuation { CB_DISPATCH, CB_NCCREATE, CB_CREATE, CB_SIZE, CB_SHOWSIZE, CB_UPDATE, CB_DEFAULT_CLOSE, CB_DESTROY, CB_NCDESTROY
 #ifdef W32_WIDE_GUI
-    , CB_ACCEL, CB_EDIT_UPDATE, CB_EDIT_CHANGE, CB_EDIT_LIMIT, CB_DLG_INIT, CB_DLG_ROUTE, CB_DLG_DISPATCH, CB_DLG_DESTROY, CB_DLG_NCDESTROY, CB_DLG_EDIT_UPDATE, CB_FIND_OWNER_CLOSE, CB_MODAL_INIT, CB_MODAL_ROUTE, CB_MODAL_UPDATE, CB_PRINT_END, CB_MAIN_CANCEL, CB_MAIN_ENABLE, CB_MAIN_TEXT
+    , CB_ACCEL, CB_EDIT_UPDATE, CB_EDIT_CHANGE, CB_EDIT_LIMIT, CB_DLG_INIT, CB_DLG_ROUTE, CB_DLG_DISPATCH, CB_DLG_DESTROY, CB_DLG_NCDESTROY, CB_DLG_EDIT_UPDATE, CB_FIND_OWNER_CLOSE, CB_MODAL_INIT, CB_MODAL_ROUTE, CB_MODAL_UPDATE, CB_PRINT_END, CB_MAIN_CANCEL, CB_MAIN_ENABLE, CB_MAIN_TEXT, CB_MAIN_RESIZE, CB_MAIN_RESIZE_PAINT
 #endif
 };
 
@@ -1374,6 +1374,15 @@ static const char *finish_callback(struct cpu *c)
         return main_enable_change(c,0);
     case CB_MAIN_ENABLE:
         main_enable_busy=0;c->r[0]=frame.value;break;
+    case CB_MAIN_RESIZE:
+        if(painting||common_live)return "owned resize callback left a drawing context";
+        if(!window_live||iconic){main_resize_busy=0;c->r[0]=1;break;}
+        w32_window_take_exposure();
+        paint_pending=paint_erase=initial_invalid=0;next_paint_erase=1;
+        return start_callback(c,CB_MAIN_RESIZE_PAINT,WM_PAINT,0,0)?0:"cannot repaint resized owner";
+    case CB_MAIN_RESIZE_PAINT:
+        if(painting||common_live)return "owned resize paint left a drawing context";
+        main_resize_busy=0;c->r[0]=1;break;
     case CB_MAIN_TEXT:
         /* Synchronous owned guest procedure return, not a native pointer.
            SetWindowTextA normalizes its Boolean; direct messages retain the
@@ -2106,9 +2115,9 @@ dialog_edit_message:
             return "unsupported top-level style: fixed caption/system menu, optional programmatic minimize";
 #ifdef W32_WIDE_GUI
         if(a[4]==W32_CW_DEFAULT||a[6]==W32_CW_DEFAULT){
-            if(!w32_display_open())return 0;
-            if(!default_window_geometry(a+4,w32_system_metric(0),w32_system_metric(1)))
-                return "unsupported default main window geometry";
+            pen=w32_window_default_geometry(a+4);
+            if(pen<0)return 0;
+            if(!pen)return "unsupported default main window geometry";
         }
 #endif
         if(a[4]>1024||a[5]>1024||a[6]<128||a[6]>1024||a[7]<80||a[7]>768)
@@ -2152,7 +2161,7 @@ dialog_edit_message:
         return start_callback(c,CB_NCCREATE,WM_NCCREATE,0,CREATE_BASE) ? 0 :
             "cannot call WM_NCCREATE";
     case API_SHOW:
-        /* Fixed-size single-window runtime: SW_SHOW, SW_MINIMIZE,
+        /* Single-owner runtime: SW_SHOW, SW_MINIMIZE,
            SW_RESTORE. No taskbar or interactive minimize button yet. */
         c->r[0]=0;
 #ifdef W32_WIDE_GUI
@@ -2485,8 +2494,21 @@ dialog_edit_message:
         c->r[0]=n;return 0;
     case API_MOVEWINDOW:
         c->r[0]=0;
-        /* Only the existing owned EDIT and repaint=TRUE. The parent stays
-           fixed, and the child rectangle must remain within its client. */
+        /* Same-origin visible owned main resize: real Nano-X geometry,
+           synchronous guest WM_SIZE and redraw. No interactive thickframe. */
+        if(owned_main){
+            if(!owned_shown||painting||common_live||modal_active||dispatchable||
+               main_enable_busy||main_resize_busy||!a[5]||c->depth==MAX_CALLBACKS||
+               a[1]>1024u||a[2]>1024u||a[3]>1024u||a[4]>768u)return 0;
+            pen=w32_window_resize((unsigned)a[1],(unsigned)a[2],(unsigned)a[3],(unsigned)a[4]);
+            if(pen<0)return "Nano-X owner resize rollback or focus could not be verified";
+            if(pen!=1){c->r[0]=pen==2;return 0;}
+            winw=(unsigned)a[3]-4u;winh=(unsigned)a[4]-24u;
+            if(class_menu.count)winh-=MENU_HEIGHT;
+            main_resize_busy=paint_pending=paint_erase=initial_invalid=1;
+            return start_callback(c,CB_MAIN_RESIZE,WM_SIZE,0,((U32)winh<<16)|winw)?0:"cannot notify resized owner";
+        }
+        /* Existing owned EDIT, repaint=TRUE, fully within its client. */
         if(!window_live||!edit_live||destroying||painting||common_live||iconic||
            !is_edit||!a[5]||a[1]>winw||a[2]>winh||
            a[3]<48u||a[4]<22u||a[3]>winw-a[1]||a[4]>winh-a[2])return 0;

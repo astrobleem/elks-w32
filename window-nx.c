@@ -1,4 +1,4 @@
-/* Ordinary Nano-X client for a single simple fixed-size Win32 window. */
+/* Ordinary Nano-X client for a single owned Win32 window. */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -14,6 +14,7 @@ static GR_CURSOR_ID ibeam_cursor,wait_cursor;
 #include "menu-nx.h"
 #include "edit-nx.h"
 #include "edit-geometry.h"
+#include "default-window.h"
 #include "dialog-nx.h"
 #include "icon-io.h"
 #include "icon-paint.h"
@@ -405,6 +406,54 @@ int w32_window_geometry(unsigned wanted,struct w32_geometry *g)
     g->x=g->outer_x+1u;g->y=g->outer_y+1u;
     g->width=g->outer_width-2u;g->height=g->outer_height-2u;
     return 1;
+}
+static int owner_resize_query(struct edit_move_rect *r)
+{
+    GR_WINDOW_INFO info;
+    GrFlush();GrGetWindowInfo(win,&info);
+    if(info.wid!=win||info.parent!=GR_ROOT_WINDOW_ID||info.inputonly||
+       info.bordersize||!info.mapped||!info.realized)return 0;
+    r->x=info.x;r->y=info.y;r->w=info.width;r->h=info.height;return 1;
+}
+static void owner_resize_apply(const struct edit_move_rect *r)
+{
+    GrResizeWindow(win,r->w,r->h);
+}
+/* Programmatically change only the actual single mapped owner. No native
+ * interactive frame, movement, arbitrary window IDs, or unrelated focus. */
+int w32_window_default_geometry(uint32_t *g)
+{
+    if(!w32_display_open())return -1;
+    return default_window_geometry(g,(unsigned)screen_width,(unsigned)screen_height);
+}
+int w32_window_resize(unsigned x,unsigned y,unsigned w,unsigned h)
+{
+    struct edit_move_rect old,next;
+    struct w32_geometry child,after;
+    unsigned focus,i;
+    int result;
+    if(!win||main_disabled||popup_window||pending_popup>=0||w32_dialog_handle()||
+       w32_drop_title_limit()||!(focus=w32_window_focus())||
+       !owner_resize_query(&old)||old.w!=ww||old.h!=wh)return 0;
+    next.x=(int)x;next.y=(int)y;next.w=(int)w;next.h=(int)h;
+    if(!owner_size_fits(&old,&next,screen_width,screen_height))return 0;
+    if(edit_rect_equal(&old,&next))return 2;
+    if(active_menu){
+        if(menu_x[active_menu->count]>next.w-2)return 0;
+        for(i=0;i<active_menu->count;++i)
+            if(popup_w[i]>next.w-4||
+               (int)active_menu->popup[i].count*MENU_ROW_HEIGHT+2>next.h-2-CLIENT_TOP)return 0;
+    }
+    if(edit_window&&(!w32_window_geometry(EDIT_HWND,&child)||
+       child.outer_x+child.outer_width>x+w-2u||
+       child.outer_y+child.outer_height>y+h-2u))return 0;
+    result=edit_move_transaction(&old,&next,owner_resize_apply,owner_resize_query);
+    if(result<0)return -1;
+    if(result){ww=next.w;wh=next.h;}
+    if(edit_window&&(!w32_window_geometry(EDIT_HWND,&after)||
+       memcmp(&child,&after,sizeof child)))return -1;
+    if(w32_window_focus()!=focus&&!w32_window_set_focus(focus))return -1;
+    w32_edit_redraw();return result;
 }
 static void edit_click(int x,int y)
 {

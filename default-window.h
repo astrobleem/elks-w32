@@ -9,7 +9,7 @@
  * X and width are the only default sentinels; their paired fields are
  * ignored. No WS_VISIBLE immediate show, child default, or cascade.
  * All four resolved words are committed only after the rectangle fits. */
-static int default_window_geometry(uint32_t *g,unsigned sw,unsigned sh)
+static inline int default_window_geometry(uint32_t *g,unsigned sw,unsigned sh)
 {
     unsigned x,y,w,h;
     int auto_pos=g[0]==W32_CW_DEFAULT,auto_size=g[2]==W32_CW_DEFAULT;

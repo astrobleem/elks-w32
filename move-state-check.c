@@ -31,6 +31,22 @@ int main(void)
     assert(edit_move_transaction(&old,&old,apply,query)==1&&!calls&&!queries);
     screen=old;calls=queries=0;mode=5;
     assert(edit_move_transaction(&old,&next,apply,query)==-1&&calls==2&&queries==2&&!edit_rect_equal(&screen,&old));
+    {
+        const struct edit_move_rect base={88,74,280,220};
+        struct edit_move_rect q={88,74,360,260};
+        int w,h;
+        assert(owner_size_fits(&base,&q,640,480));
+        for(w=0;w<1100;++w)for(h=0;h<820;h+=13){
+            q.w=w;q.h=h;
+            assert(owner_size_fits(&base,&q,640,480)==
+                   (w>=128&&w<=552&&h>=80&&h<=406));
+        }
+        q.w=128;q.h=80;q.x=89;assert(!owner_size_fits(&base,&q,640,480));
+        q.x=88;q.y=75;assert(!owner_size_fits(&base,&q,640,480));
+        q.y=74;assert(!owner_size_fits(&base,&q,100,80));
+        q.w=-1;assert(!owner_size_fits(&base,&q,640,480));
+        puts("70,400 bounded same-origin owner size cases and invalid origins passed");
+    }
     puts("Owned rectangle transaction exact success, partial rollback, query rollback, and failed rollback passed");
     return 0;
 }
