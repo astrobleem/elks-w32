@@ -46,8 +46,9 @@ typedef uint32_t U32;
 #endif
 #define MAX_SECTIONS 8
 #define MAX_IMPORT_DIR 28672u
-#define STACK_SIZE 2048u
-#define STACK_BASE 0x80000000uL
+#include "legacy-text.h"
+#define STACK_SIZE W32_LEGACY_STACK_SIZE
+#define STACK_BASE W32_LEGACY_STACK_BASE
 #define SERVICE_TOKEN 0xffff0000uL
 /* Keep the interpreted callback sentinel disjoint from the growing
  * abstract service-token namespace. Neither is a native address. */
@@ -77,11 +78,13 @@ enum { API_EXIT, API_MESSAGE, API_MODULE, API_REGISTER, API_CREATE,
        API_DLGSETTEXT, API_DLGGETTEXT, API_DLGSENDMESSAGE,
        API_OLDTEXTSIZE, API_TEXTCHARSET,
        API_POSTMESSAGE, API_PEEKMESSAGE,
-       API_SCREENTOCLIENT, API_CHILDFROMPOINT, API_LASTPOPUP, API_MOVEWINDOW, API_ENABLEWINDOW, API_TABTEXT, API_GETWINDOWLONG, API_SETWINDOWLONG, API_SETLASTERROR, API_LOCALTIME, API_LOPEN, API_LREAD, API_LCLOSE, API_LLSEEK, API_LCREAT, API_LWRITE, API_FINDFIRST, API_FINDCLOSE, API_FOREGROUND, API_LOADICON, API_CREATEFONT, API_OPENCLIP, API_CLOSECLIP, API_CLIPFORMAT, API_REGMSG, API_GETSYSMENU, API_GETPROFILE, API_CREATEDIALOG, API_ISDIALOG, API_FINDTEXT, API_COMMDLGERROR, API_OPENFILEDIALOG, API_SAVEFILEDIALOG, API_SHELLABOUT, API_DIALOGBOX, API_ENDDIALOG, API_GETDLGITEM, API_CREATEFILE,
+       API_SCREENTOCLIENT, API_CHILDFROMPOINT, API_LASTPOPUP, API_MOVEWINDOW, API_ENABLEWINDOW, API_TABTEXT, API_GETWINDOWLONG, API_SETWINDOWLONG, API_SETLASTERROR, API_LOCALTIME, API_LOPEN, API_LREAD, API_LCLOSE, API_LLSEEK, API_LCREAT, API_LWRITE, API_FINDFIRST, API_FINDCLOSE, API_FOREGROUND, API_LOADICON, API_CREATEFONT, API_OPENCLIP, API_CLOSECLIP, API_CLIPFORMAT, API_REGMSG, API_GETSYSMENU, API_GETPROFILE, API_CREATEDIALOG, API_ISDIALOG, API_FINDTEXT, API_COMMDLGERROR, API_OPENFILEDIALOG, API_SAVEFILEDIALOG, API_SHELLABOUT, API_DIALOGBOX, API_ENDDIALOG, API_GETDLGITEM, API_CREATEFILE, API_SETMAPMODE, API_SETWINDOWEXT, API_SETVIEWPORTEXT, API_LPTODP,
 #endif
        API_CHARNEXT, API_CHARPREV, API_STRCPYN, API_STRCMPI, API_STRCAT,
        API_FILETITLE, API_DATEFORMAT, API_TIMEFORMAT, API_LOCALEINFO,
        API_COUNT };
+typedef char legacy_text_api_order[(API_STRLEN+W32_LEGACY_STRCMP==API_STRCMP&&
+    API_STRLEN+W32_LEGACY_STRCPY==API_STRCPY)?1:-1];
 typedef char api_tokens_disjoint[(4uL*API_COUNT<CALLBACK_RETURN-SERVICE_TOKEN)?1:-1];
 static struct api { const char *dll; const char *name; unsigned argc; U32 iat; } apis[API_COUNT] = {
     {"KERNEL32.DLL","ExitProcess",1,0},
@@ -213,7 +216,11 @@ static struct api { const char *dll; const char *name; unsigned argc; U32 iat; }
     {"USER32.DLL","DialogBoxParamA",5,0},
     {"USER32.DLL","EndDialog",2,0},
     {"USER32.DLL","GetDlgItem",2,0},
-    {"KERNEL32.DLL","CreateFileA",7,0}
+    {"KERNEL32.DLL","CreateFileA",7,0},
+    {"GDI32.DLL","SetMapMode",2,0},
+    {"GDI32.DLL","SetWindowExtEx",4,0},
+    {"GDI32.DLL","SetViewportExtEx",4,0},
+    {"GDI32.DLL","LPtoDP",3,0}
 #endif
     ,{"USER32.DLL","CharNextA",1,0},
     {"USER32.DLL","CharPrevA",2,0},
@@ -641,7 +648,7 @@ static int guest_string(U32 addr, char *out, unsigned cap)
 }
 /* Bounded ANSI utility strings may live in writable sections or on the
  * guest stack. Do not scan beyond any mapped region. */
-static int guest_ansi(U32 addr,char *out,unsigned cap)
+int w32_guest_ansi(U32 addr,char *out,unsigned cap)
 {
     unsigned i;
     for (i=0;i<cap;++i) {
@@ -711,73 +718,6 @@ int w32_file_scan(U32 addr,U8 *buf,unsigned cap,unsigned *len,unsigned *terminat
     return w32_guest_scan(addr,buf,cap,len,terminated);
 }
 #endif
-static const char *string_api(unsigned api,U32 *a,U32 *result)
-{
-    char left[121],right[121];
-    unsigned n;
-    U8 *p;
-    GUI_STORAGE;
-    if (api==API_STRLEN) {
-        if (!a[0]) {*result=0;return 0;}
-        if (!guest_ansi(a[0],left,sizeof left))return "invalid lstrlenA string";
-        *result=(U32)strlen(left);return 0;
-    }
-    if (api==API_STRCPY) {
-        if (!guest_ansi(a[1],right,sizeof right))return "invalid lstrcpyA source";
-        n=(unsigned)strlen(right)+1u;p=GUI_OUT(a[0],n);
-        if (!p)return "invalid lstrcpyA destination";
-        memcpy(p,right,n);GUI_COMMIT(a[0],n);*result=a[0];return 0;
-    }
-    if (!guest_ansi(a[0],left,sizeof left)||!guest_ansi(a[1],right,sizeof right))
-        return "invalid lstrcmpA string";
-    /* ASCII ordinal equality/comparison; locale collation is not supplied. */
-    n=0;
-    while(left[n]&&left[n]==right[n])++n;
-    *result=(U32)(int32_t)((int)(U8)left[n]-(int)(U8)right[n]);
-    return 0;
-}
-/* Actual cdecl variadic call path, restricted to bounded decimal formatting
- * and %% for ordinary scoreboard labels. Never delegate a guest format to
- * the host's printf; every argument is read from checked guest stack bytes. */
-static const char *format_api(U32 out,U32 format,U32 argsp,U32 *result)
-{
-    char text[121],fmt[81],rev[12];
-    unsigned i=0,n=0,k,argn=0,negative;
-    U32 value;
-    U8 *p;
-    GUI_STORAGE;
-    if (!guest_ansi(format,fmt,sizeof fmt))return "invalid wsprintfA format";
-    while (fmt[i]) {
-        char ch=fmt[i++];
-        if (ch!='%') {
-            if (n>=120u)return "wsprintfA output too long";
-            text[n++]=ch;continue;
-        }
-        ch=fmt[i++];
-        if (ch=='%') {
-            if(n>=120u)return "wsprintfA output too long";
-            text[n++]='%';continue;
-        }
-        if (ch=='l')ch=fmt[i++];
-        if (ch!='u'&&ch!='d')return "unsupported wsprintfA format";
-        if (argn>=8 || argsp<STACK_BASE ||
-            !in_range(argsp-STACK_BASE,4u*(argn+1u),STACK_SIZE))
-            return "invalid wsprintfA argument stack";
-        p=GUI_IN(argsp,4u*(argn+1u));
-        if(!p)return "invalid wsprintfA argument";
-        value=r32(p+4u*argn++);
-        negative=ch=='d'&&(value&0x80000000uL)!=0;
-        if(negative)value=0uL-value;
-        k=0;
-        do {rev[k++]=(char)('0'+value%10uL);value/=10uL;}while(value);
-        if(n+k+negative>120u)return "wsprintfA output too long";
-        if(negative)text[n++]='-';
-        while(k)text[n++]=rev[--k];
-    }
-    p=GUI_OUT(out,n+1u);
-    if(!p)return "invalid wsprintfA destination";
-    text[n]=0;memcpy(p,text,n+1u);GUI_COMMIT(out,n+1u);*result=n;return 0;
-}
 #ifdef W32_NANOX
 extern int w32_message_box(const char *text, const char *caption);
 #endif
@@ -1070,8 +1010,17 @@ static U32 selected_bitmap;
 #define DSTINVERT 0x00550009uL
 #define BLACKNESS 0x00000042uL
 #define WHITENESS 0x00ff0062uL
-static struct pen { unsigned used; U32 color; } pens[PEN_COUNT];
-struct gdi_dc { U32 pen, brush, x, y, font, text_color, bk_color; unsigned bk_mode,rop2; };
+static struct pen { unsigned used,width; U32 color; } pens[PEN_COUNT];
+#ifdef W32_WIDE_GUI
+#include "gdi-map.h"
+typedef char map_api_order[(API_SETMAPMODE+W32_MAP_WINDOW==API_SETWINDOWEXT&&
+    API_SETMAPMODE+W32_MAP_VIEWPORT==API_SETVIEWPORTEXT&&API_SETMAPMODE+W32_MAP_POINTS==API_LPTODP)?1:-1];
+#endif
+struct gdi_dc { U32 pen, brush, x, y, font, text_color, bk_color; unsigned bk_mode,rop2;
+#ifdef W32_WIDE_GUI
+    struct w32_gdi_map map;
+#endif
+};
 static struct gdi_dc screen_dc, memory_dc, display_dc;
 #ifdef W32_WIDE_GUI
 #include "font-io.h"
@@ -1090,6 +1039,9 @@ static void reset_dc(struct gdi_dc *d)
 {
     d->pen=STOCK_BLACK_PEN; d->brush=STOCK_WHITE_BRUSH; d->x=d->y=0;
     d->font=STOCK_SYSTEM_FONT;d->text_color=0;d->bk_color=0xffffffuL;d->bk_mode=OPAQUE;d->rop2=R2_COPYPEN;
+#ifdef W32_WIDE_GUI
+    w32_map_reset(&d->map);
+#endif
 }
 static struct gdi_dc *lookup_dc(U32 h)
 {
@@ -1098,6 +1050,22 @@ static struct gdi_dc *lookup_dc(U32 h)
     if (h==MEMDC_ONE && memdc_live) return &memory_dc;
     return 0;
 }
+#ifdef W32_WIDE_GUI
+#define DC_IDENTITY(d) w32_map_identity(&(d)->map)
+#define DC_POINT(d,x,y) (DC_IDENTITY(d)||w32_map_point(&(d)->map,&(x),&(y)))
+#define DC_RECT(d,l,t,r,b) (DC_IDENTITY(d)||w32_map_rect(&(d)->map,&(l),&(t),&(r),&(b)))
+/* Existing native line engine is one device pixel wide. A nonzero
+ * logical pen width is unsupported on a transformed DC. */
+static int dc_pen_ok(const struct gdi_dc *d)
+{
+    return DC_IDENTITY(d)||d->pen<PEN_BASE||d->pen>=PEN_BASE+PEN_COUNT||!pens[(unsigned)(d->pen-PEN_BASE)].width;
+}
+#else
+#define DC_IDENTITY(d) 1
+#define DC_POINT(d,x,y) 1
+#define DC_RECT(d,l,t,r,b) 1
+#define dc_pen_ok(d) 1
+#endif
 static int mono_target(struct gdi_dc *d)
 {
     return d==&memory_dc&&memdc_live&&bitmap_live&&bitmap_mono&&selected_bitmap==BMP_ONE;
@@ -1378,7 +1346,7 @@ static const char *tabbed_api(U32 *a,U32 *result)
     struct gdi_dc *d=lookup_dc(a[0]);
     struct w32_tab_dc dc;
     *result=0;
-    if(!d||!dc_extent(d,&dc.width,&dc.height)||mono_target(d))return 0;
+    if(!d||!DC_IDENTITY(d)||!dc_extent(d,&dc.width,&dc.height)||mono_target(d))return 0;
     dc.fixed=font_kind(d->font);dc.memory=d==&memory_dc;dc.opaque=d->bk_mode==OPAQUE;
     dc.text_color=d->text_color;dc.bk_color=d->bk_color;
     return w32_tab_draw(a,&dc,result);
@@ -1413,7 +1381,7 @@ static const char *win_api(struct cpu *c, unsigned api, U32 *a)
         if(window_live&&!destroying&&!dialog_destroying&&w32_dialog_handle()&&a[0]==w32_dialog_handle()){
             if(api==API_DLGSETTEXT){
                 wire[0]=0;
-                if(a[2]&&!guest_ansi(a[2],(char *)wire,sizeof wire))return 0;
+                if(a[2]&&!w32_guest_ansi(a[2],(char *)wire,sizeof wire))return 0;
                 pen=w32_dialog_set_text(a[1],(char *)wire);
                 if(pen==2)return start_dialog_edit_update(c,w32_dialog_item(a[1]))?0:"cannot notify dialog EDIT text";
                 c->r[0]=pen!=0;return 0;
@@ -1448,7 +1416,7 @@ dialog_edit_message:
             case 0x000cu: /* WM_SETTEXT */
                 if(a[2])return 0;
                 wire[0]=0;
-                if(a[3]&&!guest_ansi(a[3],(char *)wire,sizeof wire))return 0;
+                if(a[3]&&!w32_guest_ansi(a[3],(char *)wire,sizeof wire))return 0;
                 pen=w32_dialog_set_text(w32_dialog_control_id(a[0]),(char *)wire);
                 if(pen!=2){c->r[0]=pen!=0;return 0;}
                 return start_dialog_edit_update(c,a[0])?0:"cannot notify dialog EDIT text";
@@ -1493,6 +1461,12 @@ dialog_edit_message:
 #else
         c->r[0]=0;return 0;
 #endif
+    case API_SETMAPMODE:
+    case API_SETWINDOWEXT:
+    case API_SETVIEWPORTEXT:
+    case API_LPTODP:
+        d=lookup_dc(a[0]);
+        return w32_map_api(d?&d->map:0,api-API_SETMAPMODE,a,&c->r[0]);
     case API_CREATEFONT:
         return w32_font_create(a,&c->r[0]);
     case API_TEXTCHARSET:
@@ -1598,7 +1572,7 @@ dialog_edit_message:
         c->r[0]=0;
         if(!edit_live||a[0]!=EDIT_HWND)return 0;
         wire[0]=0;
-        if(a[1]&&!guest_ansi(a[1],(char *)wire,sizeof wire))return 0;
+        if(a[1]&&!w32_guest_ansi(a[1],(char *)wire,sizeof wire))return 0;
         if(!edit_replace((const char *)wire))return 0;
         /* A programmatic WM_SETTEXT on multiline EDIT does not send
            EN_CHANGE. The real display is updated synchronously. */
@@ -1627,7 +1601,7 @@ dialog_edit_message:
         case 0x000cu: /* WM_SETTEXT */
             if(a[2])return "unsupported EDIT WM_SETTEXT parameter";
             wire[0]=0;
-            if(a[3]&&!guest_ansi(a[3],(char *)wire,sizeof wire))return 0;
+            if(a[3]&&!w32_guest_ansi(a[3],(char *)wire,sizeof wire))return 0;
             if(!edit_replace((const char *)wire))return 0;
             w32_edit_redraw();c->r[0]=1;return 0;
         case 0x000du: /* WM_GETTEXT, including final NUL */
@@ -1650,7 +1624,7 @@ dialog_edit_message:
             if(!edit_set_selection(a[2],a[3]))return "unsupported EDIT selection boundary";
             w32_edit_redraw();return 0;
         case 0x00c2u: /* EM_REPLACESEL, optionally undoable */
-            if(!a[3]||!guest_ansi(a[3],(char *)wire,sizeof wire))
+            if(!a[3]||!w32_guest_ansi(a[3],(char *)wire,sizeof wire))
                 return "invalid EDIT replacement text";
             n=(unsigned)strlen((char *)wire);
             if(!edit_valid_text((char *)wire,n))return "unsupported EDIT replacement text";
@@ -1906,7 +1880,7 @@ dialog_edit_message:
                !a[9]||a[9]>=0xf000uL||a[10]!=image||a[11])
                 return "unsupported owned EDIT window";
             wire[0]=0;
-            if(a[2]&&!guest_ansi(a[2],(char *)wire,sizeof wire))return "invalid EDIT initial text";
+            if(a[2]&&!w32_guest_ansi(a[2],(char *)wire,sizeof wire))return "invalid EDIT initial text";
             if(!edit_replace((const char *)wire))return "unsupported EDIT initial text";
             edit.id=(unsigned)a[9];edit.width=(unsigned)a[6];edit.height=(unsigned)a[7];
             if(!w32_edit_open(&edit,(int)a[4],(int)a[5],(int)a[6],(int)a[7]))return 0;
@@ -2016,7 +1990,7 @@ dialog_edit_message:
 #ifdef W32_WIDE_GUI
     case API_REGMSG:
         c->r[0]=0;
-        if(!a[0]||!guest_ansi(a[0],(char *)wire,sizeof wire)){local_last_error=87;return 0;}
+        if(!a[0]||!w32_guest_ansi(a[0],(char *)wire,sizeof wire)){local_last_error=87;return 0;}
         c->r[0]=regmsg_register((const char *)wire,&local_last_error);return 0;
     case API_POSTMESSAGE:
         c->r[0]=0;
@@ -2338,7 +2312,7 @@ dialog_edit_message:
     case API_TEXTSIZE:
         c->r[0]=0;
         d=lookup_dc(a[0]);
-        if (!d) return 0;
+        if (!d||!DC_IDENTITY(d)) return 0;
         if (api==API_TEXTSIZE) {
             if (!a[2] || a[2]>=sizeof buf) return 0;
             n=(unsigned)a[2];p=GUI_IN(a[1],n);
@@ -2388,7 +2362,7 @@ dialog_edit_message:
     case API_TEXTMETRICS:
         c->r[0]=0;
         d=lookup_dc(a[0]);
-        if (!d) return 0;
+        if (!d||!DC_IDENTITY(d)) return 0;
         p=GUI_OUT(a[1],56);
         if (!p) return "invalid GetTextMetricsA TEXTMETRIC";
 #ifdef W32_NANOX
@@ -2457,7 +2431,7 @@ dialog_edit_message:
         /* PS_SOLID, width 0 or 1 in MM_TEXT. Stock NULL_PEN is available. */
         if (a[0] || a[1]>1u || a[2]>0xffffffuL) return 0;
         for (i=0;i<PEN_COUNT;++i) if (!pens[i].used) {
-            pens[i].used=1;pens[i].color=a[2];c->r[0]=PEN_BASE+i;break;
+            pens[i].used=1;pens[i].width=(unsigned)a[1];pens[i].color=a[2];c->r[0]=PEN_BASE+i;break;
         }
         return 0;
     case API_STOCK:
@@ -2549,7 +2523,7 @@ dialog_edit_message:
         /* Unscaled memory-to-screen SRCCOPY; selected mono DDB also
            supports indexed SRCINVERT with destination color expansion. */
         if (lookup_dc(a[0])!=&screen_dc || a[5]!=MEMDC_ONE ||
-            !memdc_live || selected_bitmap!=BMP_ONE || !bitmap_live ||
+            !DC_IDENTITY(&screen_dc)||!DC_IDENTITY(&memory_dc)||!memdc_live || selected_bitmap!=BMP_ONE || !bitmap_live ||
             (a[8]!=SRCCOPY && (!bitmap_mono||a[8]!=SRCINVERT)) || !a[3] || !a[4] ||
             !in_range(a[1],a[3],winw) || !in_range(a[2],a[4],winh) ||
             !in_range(a[6],a[3],bitmapw) || !in_range(a[7],a[4],bitmaph)) return 0;
@@ -2570,7 +2544,7 @@ dialog_edit_message:
         d=lookup_dc(a[0]);
         if (!d || !dc_extent(d,&width,&height))
             return "unsupported FillRect context or brush";
-        if (l>r || t>b || r>width || b>height)
+        if (!DC_RECT(d,l,t,r,b)||l>r || t>b || r>width || b>height)
             return "FillRect outside supported client coordinates";
         if(mono_target(d)) {
             if(!mono_binary(bc))return 0;
@@ -2588,7 +2562,8 @@ dialog_edit_message:
     case API_LINETO:
         c->r[0]=0;
         d=lookup_dc(a[0]);
-        if (!d || !dc_extent(d,&width,&height) || a[1]>=width || a[2]>=height)
+        l=a[1];t=a[2];
+        if (!d || !dc_extent(d,&width,&height) || !DC_POINT(d,l,t)||l>=width || t>=height)
             return 0;
         if (api==API_MOVETO) {
             if (a[3]) {
@@ -2597,19 +2572,20 @@ dialog_edit_message:
                 w32(p,d->x);w32(p+4,d->y);GUI_COMMIT(a[3],8);
             }
         } else {
-            if (d->x>=width || d->y>=height) return 0;
+            r=d->x;b=d->y;
+            if (!dc_pen_ok(d)||!DC_POINT(d,r,b)||r>=width || b>=height) return 0;
             pen=pen_color(d->pen,&pc);
             if (pen<0) return 0;
             if(mono_target(d)) {
                 if(pen) {
                     if(d->rop2!=R2_NOT&&!mono_binary(pc))return 0;
-                    mono_line((int)d->x,(int)d->y,(int)a[1],(int)a[2],
+                    mono_line((int)r,(int)b,(int)l,(int)t,
                               d->rop2==R2_NOT||pc!=0,d->rop2!=R2_COPYPEN);
                 }
             } else {
 #ifdef W32_NANOX
-            if (pen && (d->x!=a[1] || d->y!=a[2]))
-                w32_gdi_line(d==&memory_dc,(int)d->x,(int)d->y,(int)a[1],(int)a[2],
+            if (pen && (r!=l || b!=t))
+                w32_gdi_line(d==&memory_dc,(int)r,(int)b,(int)l,(int)t,
                              d->rop2==R2_NOT?0xffffffuL:pc,d->rop2!=R2_COPYPEN);
 #endif
             }
@@ -2620,7 +2596,7 @@ dialog_edit_message:
         c->r[0]=0;
         d=lookup_dc(a[0]);
         l=a[1];t=a[2];r=a[3];b=a[4];
-        if (!d || !dc_extent(d,&width,&height) || mono_target(d) || l>=r || t>=b || r>width || b>height ||
+        if (!d || !dc_extent(d,&width,&height) || mono_target(d) || !dc_pen_ok(d)||!DC_RECT(d,l,t,r,b)||l>=r || t>=b || r>width || b>height ||
             d->rop2!=R2_COPYPEN) return 0;
         if (api==API_ELLIPSE && (r-l>ELLIPSE_LIMIT || b-t>ELLIPSE_LIMIT)) return 0;
         pen=pen_color(d->pen,&pc);brush=brush_color(d->brush,&bc);
@@ -2634,14 +2610,14 @@ dialog_edit_message:
     case API_POLYLINE:
         c->r[0]=0;
         d=lookup_dc(a[0]);
-        if (!d || !dc_extent(d,&width,&height) || mono_target(d) || d->rop2!=R2_COPYPEN ||
+        if (!d || !dc_extent(d,&width,&height) || mono_target(d) || !dc_pen_ok(d)||d->rop2!=R2_COPYPEN ||
             a[2]<(api==API_POLYGON?3u:2u) || a[2]>POLYGON_LIMIT) return 0;
         n=(unsigned)a[2];
         p=GUI_IN(a[1],n*8u);
         if (!p) return "invalid polygon POINT array";
         for(i=0;i<n;++i) {
             l=r32(p+i*8u);t=r32(p+i*8u+4u);
-            if (l>=width || t>=height) return 0;
+            if (!DC_POINT(d,l,t)||l>=width || t>=height) return 0;
 #ifdef W32_NANOX
             points[i].x=(int)l;points[i].y=(int)t;
 #endif
@@ -2656,15 +2632,16 @@ dialog_edit_message:
     case API_SETPIXEL:
         c->r[0]=CLR_INVALID;
         d=lookup_dc(a[0]);
-        if(!d||!dc_extent(d,&width,&height)||a[1]>=width||a[2]>=height||
+        l=a[1];t=a[2];
+        if(!d||!dc_extent(d,&width,&height)||!DC_POINT(d,l,t)||l>=width||t>=height||
            a[3]>0xffffffuL)return 0;
         if(mono_target(d)) {
             if(!mono_binary(a[3]))return 0;
-            mono_put((unsigned)a[1],(unsigned)a[2],a[3]!=0,0);
+            mono_put((unsigned)l,(unsigned)t,a[3]!=0,0);
             c->r[0]=a[3];return 0;
         }
 #ifdef W32_NANOX
-        c->r[0]=w32_gdi_pixel(d==&memory_dc,(int)a[1],(int)a[2],a[3]);
+        c->r[0]=w32_gdi_pixel(d==&memory_dc,(int)l,(int)t,a[3]);
 #endif
         return 0;
     case API_ROP2:
@@ -2678,8 +2655,15 @@ dialog_edit_message:
     case API_PATBLT:
         c->r[0]=0;
         d=lookup_dc(a[0]);
-        if (!d || !dc_extent(d,&width,&height) ||
-            !in_range(a[1],a[3],width) || !in_range(a[2],a[4],height))return 0;
+        if (!d || !dc_extent(d,&width,&height))return 0;
+#ifdef W32_WIDE_GUI
+        if(!DC_IDENTITY(d)){
+            if(!w32_map_span(&d->map,a[1],a[2],a[3],a[4],&l,&t,&r,&b)||
+               l>r||t>b||r>width||b>height)return 0;
+            a[1]=l;a[2]=t;a[3]=r-l;a[4]=b-t;
+        }
+#endif
+        if(!in_range(a[1],a[3],width) || !in_range(a[2],a[4],height))return 0;
         if (a[5]==PATCOPY || a[5]==PATINVERT) {
             brush=brush_color(d->brush,&bc);
             if (brush<0) return 0;
@@ -3018,7 +3002,7 @@ static const char *run_pe(U32 *result)
                     for (index=0;index<4;++index) w32(data+4u*index,args[index]);
                     error=message_box(data,&c.r[0]);
                 } else if (api==API_STRLEN||api==API_STRCMP||api==API_STRCPY)
-                    error=string_api(api,args,&c.r[0]);
+                    error=w32_legacy_string_api(api-API_STRLEN,args,&c.r[0]);
                 else if(api>=API_CHARNEXT&&api<=API_LOCALEINFO)
                     error=w32_text_api(api-API_CHARNEXT,args,&c.r[0],
 #ifdef W32_WIDE_GUI
@@ -3028,7 +3012,7 @@ static const char *run_pe(U32 *result)
 #endif
                                        );
                 else if(api==API_WSPRINTF)
-                    error=format_api(args[0],args[1],lastsp+12u,&c.r[0]);
+                    error=w32_legacy_format_api(args[0],args[1],lastsp+12u,&c.r[0]);
                 else error=win_api(&c,api,args);
                 if (error) return error;
                 if (api==API_GETMESSAGE) burst=0;
