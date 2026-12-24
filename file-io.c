@@ -27,7 +27,7 @@ static unsigned file_error=5u;
 static struct output_model output_state;
 static char output_authorized[FILE_NAME_CAP];
 static struct stat output_stat;
-static int output_ready;
+static int output_ready,output_print;
 static unsigned output_error=5u;
 static unsigned char profile_source[PROFILE_CAP];
 static struct profile_model profile_state;
@@ -175,7 +175,7 @@ int w32_file_dialog_name(unsigned save,char *out,unsigned cap)
 {
     const char *name;unsigned n;
     if(save){
-        if(!output_ready||output_state.claimed||output_state.size||!output_still_valid())return 0;
+        if(output_print||!output_ready||output_state.claimed||output_state.size||!output_still_valid())return 0;
         name=output_authorized;
     }else{
         if(!file_still_valid())return 0;
@@ -218,6 +218,7 @@ static const char *output_acquire(U32 address,unsigned modern,U32 *result,U32 *l
     valid=checked_name(address,output_authorized,last_error);
     if(valid<0)return modern?"invalid CreateFileA counted path":"invalid _lcreat counted path";
     if(!valid)return 0;
+    if(output_print)return file_fail(last_error,5u);
     if(output_state.claimed){*last_error=modern?(output_state.active?32u:5u):80u;return 0;}
     if(!output_ready){*last_error=modern&&output_error==80u?5u:output_error;return 0;}
     if(!output_still_valid()){return file_fail(last_error,29u);}
@@ -225,12 +226,28 @@ static const char *output_acquire(U32 address,unsigned modern,U32 *result,U32 *l
     if(!h){*last_error=modern?5u:80u;return 0;}
     *result=h;return 0;
 }
+static const char *output_write_bytes(U8 *buf,unsigned n,U32 *result,U32 *last_error)
+{
+    struct stat st;
+    int got,error;
+    got=write(OUTPUT_FD,buf,n);error=errno;
+    if(got<=0||(unsigned)got>n){
+        output_state.failed=1;*last_error=got<0&&error==ENOSPC?112u:29u;return 0;
+    }
+    /* Report only verified appended bytes, including an actual short write.
+       A changed or unverifiable output poisons the capability; never repair
+       it by truncating, retrying blindly or rewriting earlier bytes. */
+    if(fstat(OUTPUT_FD,&st)<0||!w32_file_regular(&st)||!w32_file_same_object(&output_stat,&st)||
+       (U32)st.st_size!=output_state.size+(unsigned)got||
+       !output_commit(&output_state,n,(unsigned)got)){
+        output_state.failed=1;return file_fail(last_error,29u);
+    }
+    output_stat=st;*result=(unsigned)got;return 0;
+}
 static const char *legacy_output_api(unsigned api,U32 *a,U32 *result,U32 *last_error)
 {
     U8 buf[FILE_READ_CAP];
-    struct stat st;
     unsigned n;
-    int got,error;
     *result=0xffffffffuL;
     if(api==W32_FILE_CREATE){
         if(a[1]){return file_fail(last_error,87u);}
@@ -254,19 +271,7 @@ static const char *legacy_output_api(unsigned api,U32 *a,U32 *result,U32 *last_e
     n=(unsigned)a[2];
     if(!w32_file_span(a[1],n,0)||!w32_file_read(a[1],buf,n))
         return "invalid _lwrite guest source";
-    got=write(OUTPUT_FD,buf,n);error=errno;
-    if(got<=0||(unsigned)got>n){
-        output_state.failed=1;*last_error=got<0&&error==ENOSPC?112u:29u;return 0;
-    }
-    /* Report only verified appended bytes, including an actual short write.
-       A changed or unverifiable output poisons the capability; never repair
-       it by truncating, retrying blindly or rewriting earlier bytes. */
-    if(fstat(OUTPUT_FD,&st)<0||!w32_file_regular(&st)||!w32_file_same_object(&output_stat,&st)||
-       (U32)st.st_size!=output_state.size+(unsigned)got||
-       !output_commit(&output_state,n,(unsigned)got)){
-        output_state.failed=1;return file_fail(last_error,29u);
-    }
-    output_stat=st;*result=(unsigned)got;return 0;
+    return output_write_bytes(buf,n,result,last_error);
 }
 int w32_files_release(void)
 {
@@ -371,8 +376,33 @@ static const char *file_find_api(unsigned api,U32 *a,U32 *result,U32 *last_error
 void w32_files_prepare(int read_enabled,int write_enabled,int profile_enabled)
 {
     if(read_enabled)file_prepare();
-    if(write_enabled)output_prepare();
+    if(write_enabled){
+        const char *mode=getenv("W32PRINT");
+        output_print=mode&&*mode?(!strcmp(mode,"1")?1:2):0;
+        output_prepare();
+    }
     profile_prepare(profile_enabled);
+}
+/* Only a fully staged document can claim the explicitly print-designated
+ * empty descriptor. Ordinary save calls never claim it. */
+int w32_print_ready(void)
+{
+    return output_print==1&&!output_state.claimed&&!output_state.size&&output_still_valid();
+}
+int w32_print_commit(U8 *buf,unsigned n)
+{
+    U32 written,error;
+    unsigned k;
+    if(!n||!w32_print_ready()||!output_claim(&output_state))return 0;
+    while(n){
+        k=n>FILE_READ_CAP?FILE_READ_CAP:n;
+        if(!output_still_valid()||!output_accepts(&output_state,k))return 0;
+        written=0;
+        output_write_bytes(buf,k,&written,&error);
+        if(written!=k)return 0;
+        n-=k;buf+=k;
+    }
+    return output_release();
 }
 const char *w32_files_api(unsigned api,U32 *a,U32 *result,U32 *last_error)
 {
