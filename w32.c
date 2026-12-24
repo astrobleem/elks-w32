@@ -75,7 +75,7 @@ enum { API_EXIT, API_MESSAGE, API_MODULE, API_REGISTER, API_CREATE,
        API_DLGSETTEXT, API_DLGGETTEXT, API_DLGSENDMESSAGE,
        API_OLDTEXTSIZE, API_TEXTCHARSET,
        API_POSTMESSAGE, API_PEEKMESSAGE,
-       API_SCREENTOCLIENT, API_CHILDFROMPOINT, API_LASTPOPUP, API_MOVEWINDOW, API_ENABLEWINDOW,
+       API_SCREENTOCLIENT, API_CHILDFROMPOINT, API_LASTPOPUP, API_MOVEWINDOW, API_ENABLEWINDOW, API_TABTEXT,
 #endif
        API_CHARNEXT, API_CHARPREV, API_STRCPYN, API_STRCMPI, API_STRCAT,
        API_FILETITLE, API_DATEFORMAT, API_TIMEFORMAT, API_LOCALEINFO,
@@ -178,7 +178,8 @@ static struct api { const char *dll; const char *name; unsigned argc; U32 iat; }
     {"USER32.DLL","ChildWindowFromPoint",3,0},
     {"USER32.DLL","GetLastActivePopup",1,0},
     {"USER32.DLL","MoveWindow",6,0},
-    {"USER32.DLL","EnableWindow",2,0}
+    {"USER32.DLL","EnableWindow",2,0},
+    {"USER32.DLL","TabbedTextOutA",8,0}
 #endif
     ,{"USER32.DLL","CharNextA",1,0},
     {"USER32.DLL","CharPrevA",2,0},
@@ -1398,6 +1399,49 @@ static const char *finish_callback(struct cpu *c)
     }
     return 0;
 }
+#if defined(W32_WIDE_GUI) && defined(W32_NANOX)
+#include "tab-layout.h"
+static const char *tabbed_api(U32 *a,U32 *result)
+{
+    struct gdi_dc *d=lookup_dc(a[0]);
+    struct w32_text_metrics fm;
+    struct tab_plan plan;
+    unsigned stops[TAB_STOP_CAP],i,width,height,n,x,y,origin,nstop,fixed;
+    char text[TAB_TEXT_CAP+1u];
+    U8 *p;
+    GUI_STORAGE;
+    *result=0;
+    if(!d||!dc_extent(d,&width,&height)||mono_target(d)||
+       a[1]>=width||a[2]>=height||a[7]>a[1]||
+       !a[4]||a[4]>TAB_TEXT_CAP||a[5]>TAB_STOP_CAP||(!a[5]&&a[6]))return 0;
+    n=(unsigned)a[4];x=(unsigned)a[1];y=(unsigned)a[2];
+    nstop=(unsigned)a[5];origin=(unsigned)a[7];
+    p=GUI_IN(a[3],n);if(!p)return "invalid TabbedTextOutA counted string";
+    memcpy(text,p,n);text[n]=0;
+    if(nstop) {
+        p=GUI_IN(a[6],4u*nstop);if(!p)return "invalid TabbedTextOutA stop array";
+        for(i=0;i<nstop;++i) {
+            if(!r32(p+4u*i)||r32(p+4u*i)>32767uL)return 0;
+            stops[i]=(unsigned)r32(p+4u*i);
+        }
+    }
+    fixed=d->font==STOCK_SYSTEM_FIXED;
+    if(!w32_gdi_text_metrics(fixed,&fm)||fm.height>height-y||
+       !tab_layout(fixed,text,n,x,origin,width,fm.average,fm.height,
+                   stops,nstop,w32_gdi_text_size,&plan))return 0;
+    /* Complete validation and measurement precede any drawing. Fill the
+       entire opaque span, not just the glyph cells on either side of tabs. */
+    if(d->bk_mode==OPAQUE){
+        if(d==&memory_dc)w32_bitmap_fill(x,y,x+plan.width,y+fm.height,d->bk_color);
+        else w32_window_fill(x,y,x+plan.width,y+fm.height,d->bk_color);
+    }
+    for(i=0;i<plan.nrun;++i)
+        if(!w32_gdi_text(d==&memory_dc,fixed,plan.run[i].x,y,
+                        text+plan.run[i].first,plan.run[i].count,
+                        d->text_color,d->bk_color,0))return "Nano-X tabbed text render failed";
+    *result=((U32)fm.height<<16)|plan.width;return 0;
+}
+#endif
 static const char *win_api(struct cpu *c, unsigned api, U32 *a)
 {
     U8 *p;
@@ -1439,6 +1483,12 @@ static const char *win_api(struct cpu *c, unsigned api, U32 *a)
 #endif
     switch (api) {
 #ifdef W32_WIDE_GUI
+    case API_TABTEXT:
+#ifdef W32_NANOX
+        return tabbed_api(a,&c->r[0]);
+#else
+        c->r[0]=0;return 0;
+#endif
     case API_TEXTCHARSET:
         /* Both exposed stock fonts map to the existing ANSI TEXTMETRIC
            convention, with only printable ASCII actually implemented. */

@@ -1,5 +1,10 @@
 /* PE32 descriptors for the original scoreboard fixture. */
 .text
+#ifdef WITH_TABTEXT
+.globl TabbedTextOutA
+TabbedTextOutA:
+    jmp *iat_TabbedTextOutA
+#endif
 .globl GetModuleHandleA
 GetModuleHandleA:
     jmp *iat_GetModuleHandleA
@@ -136,6 +141,9 @@ ilt_USER32:
     .long api_PostQuitMessage - 0x400000
     .long api_FillRect - 0x400000
     .long api_GetClientRect - 0x400000
+#ifdef WITH_TABTEXT
+    .long api_TabbedTextOutA - 0x400000
+#endif
     .long 0
 ilt_GDI32:
     .long api_TextOutA - 0x400000
@@ -194,6 +202,10 @@ iat_FillRect:
     .long api_FillRect - 0x400000
 iat_GetClientRect:
     .long api_GetClientRect - 0x400000
+#ifdef WITH_TABTEXT
+iat_TabbedTextOutA:
+    .long api_TabbedTextOutA - 0x400000
+#endif
     .long 0
 iat_GDI32:
 iat_TextOutA:
@@ -298,6 +310,12 @@ api_GetClientRect:
     .word 0
     .asciz "GetClientRect"
     .align 2
+#ifdef WITH_TABTEXT
+api_TabbedTextOutA:
+    .word 0
+    .asciz "TabbedTextOutA"
+    .align 2
+#endif
 api_TextOutA:
     .word 0
     .asciz "TextOutA"
