@@ -61,6 +61,14 @@ GetLastActivePopup:
 MoveWindow:
     jmp *iat_MoveWindow
 #endif
+#ifdef WITH_ENABLE
+.globl GetLastError
+GetLastError:
+    jmp *iat_GetLastError
+.globl EnableWindow
+EnableWindow:
+    jmp *iat_EnableWindow
+#endif
 .globl GetWindowTextA
 GetWindowTextA:
     jmp *iat_GetWindowTextA
@@ -144,6 +152,9 @@ ilt_KERNEL32:
 #ifdef WITH_POST
     .long api_GetLastError-0x400000
 #endif
+#ifdef WITH_ENABLE
+    .long api_GetLastError-0x400000
+#endif
     .long api_lstrcmpA-0x400000
     .long 0
 ilt_USER32:
@@ -168,6 +179,9 @@ ilt_USER32:
 #endif
 #ifdef WITH_MOVE
     .long api_MoveWindow-0x400000
+#endif
+#ifdef WITH_ENABLE
+    .long api_EnableWindow-0x400000
 #endif
     .long api_GetMenu-0x400000
     .long api_GetSubMenu-0x400000
@@ -204,6 +218,9 @@ iat_GetModuleHandleA: .long api_GetModuleHandleA-0x400000
 #ifdef WITH_POST
 iat_GetLastError: .long api_GetLastError-0x400000
 #endif
+#ifdef WITH_ENABLE
+iat_GetLastError: .long api_GetLastError-0x400000
+#endif
 iat_lstrcmpA: .long api_lstrcmpA-0x400000
     .long 0
 iat_USER32:
@@ -228,6 +245,9 @@ iat_GetLastActivePopup: .long api_GetLastActivePopup-0x400000
 #endif
 #ifdef WITH_MOVE
 iat_MoveWindow: .long api_MoveWindow-0x400000
+#endif
+#ifdef WITH_ENABLE
+iat_EnableWindow: .long api_EnableWindow-0x400000
 #endif
 iat_GetMenu: .long api_GetMenu-0x400000
 iat_GetSubMenu: .long api_GetSubMenu-0x400000
@@ -293,6 +313,12 @@ api_GetLastActivePopup: .word 0
 #ifdef WITH_MOVE
 api_MoveWindow: .word 0
     .asciz "MoveWindow"
+#endif
+#ifdef WITH_ENABLE
+api_EnableWindow: .word 0
+    .asciz "EnableWindow"
+api_GetLastError: .word 0
+    .asciz "GetLastError"
 #endif
 api_ExitProcess: .word 0
     .asciz "ExitProcess"

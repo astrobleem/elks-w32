@@ -75,7 +75,7 @@ enum { API_EXIT, API_MESSAGE, API_MODULE, API_REGISTER, API_CREATE,
        API_DLGSETTEXT, API_DLGGETTEXT, API_DLGSENDMESSAGE,
        API_OLDTEXTSIZE, API_TEXTCHARSET,
        API_POSTMESSAGE, API_PEEKMESSAGE,
-       API_SCREENTOCLIENT, API_CHILDFROMPOINT, API_LASTPOPUP, API_MOVEWINDOW,
+       API_SCREENTOCLIENT, API_CHILDFROMPOINT, API_LASTPOPUP, API_MOVEWINDOW, API_ENABLEWINDOW,
 #endif
        API_CHARNEXT, API_CHARPREV, API_STRCPYN, API_STRCMPI, API_STRCAT,
        API_FILETITLE, API_DATEFORMAT, API_TIMEFORMAT,
@@ -177,7 +177,8 @@ static struct api { const char *dll; const char *name; unsigned argc; U32 iat; }
     {"USER32.DLL","ScreenToClient",2,0},
     {"USER32.DLL","ChildWindowFromPoint",3,0},
     {"USER32.DLL","GetLastActivePopup",1,0},
-    {"USER32.DLL","MoveWindow",6,0}
+    {"USER32.DLL","MoveWindow",6,0},
+    {"USER32.DLL","EnableWindow",2,0}
 #endif
     ,{"USER32.DLL","CharNextA",1,0},
     {"USER32.DLL","CharPrevA",2,0},
@@ -1566,6 +1567,7 @@ static const char *win_api(struct cpu *c, unsigned api, U32 *a)
         c->r[0]=window_live&&visible&&!iconic?w32_window_focus():0;return 0;
     case API_SETFOCUS:
         c->r[0]=0;
+        if(edit_live&&a[0]==EDIT_HWND&&!edit.enabled){local_last_error=87;return 0;}
         if(!window_live||!visible||iconic||destroying||
            (a[0]!=HWND_ONE&&(a[0]!=EDIT_HWND||!edit_live)))return 0;
         n=w32_window_focus();
@@ -1854,6 +1856,7 @@ static const char *win_api(struct cpu *c, unsigned api, U32 *a)
             return "unsupported TranslateMessage";
         c->r[0]=0;
 #ifdef W32_WIDE_GUI
+        if(last_hwnd==EDIT_HWND&&(!edit_live||!edit.enabled))return 0;
         if((last_msg==WM_KEYDOWN||last_msg==WM_SYSKEYDOWN)&&last_char&&!pending_char) {
             pending_char_message=last_msg==WM_SYSKEYDOWN?WM_SYSCHAR:WM_CHAR;
             pending_char_hwnd=last_hwnd;pending_char_mods=last_mods;posted_before_char=posts.count;
@@ -1892,6 +1895,7 @@ static const char *win_api(struct cpu *c, unsigned api, U32 *a)
         if(last_hwnd==EDIT_HWND) {
             c->r[0]=0;
             if(!edit_live)return "stale EDIT message";
+            if(!edit.enabled)return 0;
             if(last_msg==WM_KEYDOWN&&!(last_mods&~4u)) {
                 if(edit_navigation((unsigned)last_wp,last_mods&4u))w32_edit_redraw();
             } else if(last_msg==WM_CHAR&&!(last_mods&(8u|16u|0x8000u))) {
@@ -1956,6 +1960,21 @@ static const char *win_api(struct cpu *c, unsigned api, U32 *a)
 #endif
         common_live=0;c->r[0]=1;return 0;
 #ifdef W32_WIDE_GUI
+    case API_ENABLEWINDOW:
+        c->r[0]=0;
+        if(window_live&&!destroying&&a[0]==HWND_ONE){local_last_error=50;return 0;}
+        if(!window_live||!edit_live||destroying||a[0]!=EDIT_HWND){local_last_error=1400;return 0;}
+        n=!edit.enabled;pen=w32_edit_enable(a[1]!=0);
+        if(pen<0)return "Nano-X EDIT enable rollback could not be verified";
+        if(!pen){local_last_error=31;return 0;}
+        if(!edit.enabled){
+            if(last_hwnd==EDIT_HWND)last_char=0;
+            if(pending_char&&pending_char_hwnd==EDIT_HWND){
+                pending_char=pending_char_message=pending_char_hwnd=pending_char_mods=posted_before_char=0;
+            }
+        }
+        /* Win32 returns previous disabled state, not a success Boolean. */
+        c->r[0]=n;return 0;
     case API_MOVEWINDOW:
         c->r[0]=0;
         /* Only the existing owned EDIT and repaint=TRUE. The parent stays

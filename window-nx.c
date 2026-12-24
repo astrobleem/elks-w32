@@ -141,7 +141,7 @@ static void menu_close_popup(void)
     pending_popup=-1;
     if(!popup_window)return;
     GrDestroyWindow(popup_window);popup_window=0;popup_index=-1;
-    if(focus_before_popup==EDIT_HWND&&edit_window)
+    if(focus_before_popup==EDIT_HWND&&edit_window&&active_edit&&active_edit->enabled)
         GrSetFocus(edit_window);
     else GrSetFocus(win);
     menu_draw_bar();w32_edit_redraw();w32_window_flush();
@@ -305,7 +305,12 @@ unsigned w32_window_focus(void)
     GR_WINDOW_ID focused;
     if(!win)return 0;
     focused=GrGetFocus();
-    if(edit_window&&focused==edit_window)return EDIT_HWND;
+    if(edit_window&&focused==edit_window){
+        if(active_edit&&active_edit->enabled)return EDIT_HWND;
+        /* Nano-X can focus a clicked child before our control handles it.
+           Reclaim only our own disabled child focus, verify actual parent. */
+        GrSetFocus(win);GrFlush();focused=GrGetFocus();
+    }
     return focused==win?1u:0;
 }
 /* Use actual Nano-X parent-relative geometry, not the caller's requested
@@ -338,7 +343,7 @@ int w32_window_geometry(unsigned wanted,struct w32_geometry *g)
 static void edit_click(int x,int y)
 {
     unsigned row=edit_viewy,col=edit_viewx,start=0,end;
-    if(!active_edit)return;
+    if(!active_edit||!active_edit->enabled)return;
     if(y>2)row+=(unsigned)(y-2)/edit_cellh;
     if(x>3)col+=((unsigned)(x-3)+edit_cellw/2u)/edit_cellw;
     while(row&&start<active_edit->len) {
@@ -352,7 +357,7 @@ static void edit_click(int x,int y)
 int w32_window_set_focus(unsigned wanted)
 {
     GR_WINDOW_ID w;
-    if(!win||(wanted!=1u&&(wanted!=EDIT_HWND||!edit_window)))return 0;
+    if(!win||(wanted!=1u&&(wanted!=EDIT_HWND||!edit_window||!active_edit||!active_edit->enabled)))return 0;
     w=wanted==EDIT_HWND?edit_window:win;
     GrSetFocus(w);GrFlush();
     if(GrGetFocus()!=w)return 0;
@@ -374,9 +379,9 @@ void w32_edit_redraw(void)
     else if(cr>=edit_viewy+edit_rows)edit_viewy=cr-edit_rows+1u;
     if(!w32_gdi_font(1))return;
     use_background(0);
-    color(WHITE);GrFillRect(edit_window,gc,0,0,active_edit->width,active_edit->height);
+    color(active_edit->enabled?WHITE:GR_RGB(168,168,168));GrFillRect(edit_window,gc,0,0,active_edit->width,active_edit->height);
     color(BLACK);GrRect(edit_window,gc,0,0,active_edit->width,active_edit->height);
-    focused=w32_window_focus();
+    focused=active_edit->enabled?w32_window_focus():0;
     sel_lo=active_edit->anchor<active_edit->caret?active_edit->anchor:active_edit->caret;
     sel_hi=active_edit->anchor>active_edit->caret?active_edit->anchor:active_edit->caret;
     while(start<=active_edit->len) {
@@ -387,7 +392,7 @@ void w32_edit_redraw(void)
             y=2+(int)(row-edit_viewy)*edit_cellh;
             if(end>first) {
                 n=end-first;if(n>edit_cols)n=edit_cols;
-                color(BLACK);GrText(edit_window,gc,3,y,active_edit->text+first,n,GR_TFASCII|GR_TFTOP);
+                color(active_edit->enabled?BLACK:GR_RGB(87,87,87));GrText(edit_window,gc,3,y,active_edit->text+first,n,GR_TFASCII|GR_TFTOP);
             }
             if(focused==EDIT_HWND&&sel_lo<sel_hi) {
                 lo=sel_lo>first?sel_lo:first;
@@ -427,7 +432,7 @@ int w32_edit_open(struct w32_edit *model,int x,int y,int w,int h)
     if(!edit_cols||!edit_rows)return 0;
     edit_window=GrNewWindow(win,x+2,y+CLIENT_TOP,w,h,0,WHITE,BLACK);
     if(!edit_window)return 0;
-    active_edit=model;edit_viewx=edit_viewy=0;
+    active_edit=model;model->enabled=1;edit_viewx=edit_viewy=0;
     if(!ibeam_cursor)ibeam_cursor=GrNewCursor(16,16,7,7,WHITE,BLACK,ibeam_bits,ibeam_bits);
     if(!ibeam_cursor){w32_edit_close();return 0;}
     GrSetWindowCursor(edit_window,ibeam_cursor);
@@ -437,6 +442,31 @@ int w32_edit_open(struct w32_edit *model,int x,int y,int w,int h)
     GrMapWindow(edit_window);GrFlush();GrGetWindowInfo(edit_window,&info);
     if(info.wid!=edit_window||!info.mapped){w32_edit_close();return 0;}
     return 1;
+}
+static int edit_cursor_verify(GR_CURSOR_ID cursor)
+{
+    GR_WINDOW_INFO i;
+    GrSetWindowCursor(edit_window,cursor);GrFlush();GrGetWindowInfo(edit_window,&i);
+    return i.wid==edit_window&&i.parent==win&&i.cursor==cursor;
+}
+/* Input state for the existing built-in EDIT only. There is no guest
+   subclass or separate guest procedure to receive WM_ENABLE. */
+int w32_edit_enable(int enabled)
+{
+    unsigned before;
+    if(!win||!edit_window||!active_edit)return 0;
+    enabled=enabled!=0;
+    if(active_edit->enabled==(unsigned)enabled)return 1;
+    before=w32_window_focus();
+    if(!enabled&&before==EDIT_HWND&&!w32_window_set_focus(1u))return 0;
+    if(!edit_cursor_verify(enabled?ibeam_cursor:0)){
+        if(!edit_cursor_verify(active_edit->enabled?ibeam_cursor:0))return -1;
+        if(before==EDIT_HWND&&!w32_window_set_focus(before))return -1;
+        return 0;
+    }
+    active_edit->enabled=(unsigned)enabled;
+    if(!enabled&&focus_before_popup==EDIT_HWND)focus_before_popup=1u;
+    w32_edit_redraw();return 1;
 }
 static int edit_move_query(struct edit_move_rect *r)
 {
@@ -602,7 +632,16 @@ int w32_window_event(unsigned *msg, unsigned *key, unsigned *character)
         }
         if(edit_window&&(ev.type==GR_EVENT_TYPE_FOCUS_IN||ev.type==GR_EVENT_TYPE_FOCUS_OUT)&&
            ev.general.wid==edit_window) {
+            if(!active_edit->enabled&&GrGetFocus()==edit_window&&!w32_window_set_focus(1u))return 0;
             w32_edit_redraw();continue;
+        }
+        if(edit_window&&!active_edit->enabled&&
+           ((ev.type==GR_EVENT_TYPE_BUTTON_DOWN||ev.type==GR_EVENT_TYPE_BUTTON_UP)&&ev.button.wid==edit_window)) {
+            /* Never let a disabled child's real click move its caret or
+               activate it; close chrome popups via the ordinary path. */
+            if(ev.type==GR_EVENT_TYPE_BUTTON_UP)menu_close_popup();
+            if(GrGetFocus()==edit_window&&!w32_window_set_focus(1u))return 0;
+            continue;
         }
         if(edit_window&&ev.type==GR_EVENT_TYPE_BUTTON_UP&&ev.button.wid==edit_window&&
            (ev.button.changebuttons&GR_BUTTON_L)) {
@@ -658,6 +697,11 @@ int w32_window_event(unsigned *msg, unsigned *key, unsigned *character)
                     menu_close_popup();
                 }
             }
+        }
+        if(edit_window&&!active_edit->enabled&&
+           (ev.type==GR_EVENT_TYPE_KEY_DOWN||ev.type==GR_EVENT_TYPE_KEY_UP)&&ev.keystroke.wid==edit_window){
+            if(GrGetFocus()==edit_window&&!w32_window_set_focus(1u))return 0;
+            continue;
         }
         if((ev.type==GR_EVENT_TYPE_KEY_DOWN||ev.type==GR_EVENT_TYPE_KEY_UP)&&
            (ev.keystroke.wid==win||(edit_window&&ev.keystroke.wid==edit_window))&&translate_key_event((unsigned)ev.type,ev.keystroke.ch,msg,key,character)) {
