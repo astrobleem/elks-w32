@@ -18,7 +18,7 @@ static struct local_block {
     unsigned capacity,size,locks;
 } locals[LOCAL_SLOTS];
 static unsigned local_id,local_alloc_count,local_freed_count;
-static unsigned local_last_error;
+static U32 local_last_error;
 static struct local_block *local_handle(U32 handle)
 {
     unsigned i;

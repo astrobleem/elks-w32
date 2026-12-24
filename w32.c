@@ -75,7 +75,7 @@ enum { API_EXIT, API_MESSAGE, API_MODULE, API_REGISTER, API_CREATE,
        API_DLGSETTEXT, API_DLGGETTEXT, API_DLGSENDMESSAGE,
        API_OLDTEXTSIZE, API_TEXTCHARSET,
        API_POSTMESSAGE, API_PEEKMESSAGE,
-       API_SCREENTOCLIENT, API_CHILDFROMPOINT, API_LASTPOPUP, API_MOVEWINDOW, API_ENABLEWINDOW, API_TABTEXT,
+       API_SCREENTOCLIENT, API_CHILDFROMPOINT, API_LASTPOPUP, API_MOVEWINDOW, API_ENABLEWINDOW, API_TABTEXT, API_GETWINDOWLONG, API_SETWINDOWLONG, API_SETLASTERROR,
 #endif
        API_CHARNEXT, API_CHARPREV, API_STRCPYN, API_STRCMPI, API_STRCAT,
        API_FILETITLE, API_DATEFORMAT, API_TIMEFORMAT, API_LOCALEINFO,
@@ -179,7 +179,10 @@ static struct api { const char *dll; const char *name; unsigned argc; U32 iat; }
     {"USER32.DLL","GetLastActivePopup",1,0},
     {"USER32.DLL","MoveWindow",6,0},
     {"USER32.DLL","EnableWindow",2,0},
-    {"USER32.DLL","TabbedTextOutA",8,0}
+    {"USER32.DLL","TabbedTextOutA",8,0},
+    {"USER32.DLL","GetWindowLongA",2,0},
+    {"USER32.DLL","SetWindowLongA",3,0},
+    {"KERNEL32.DLL","SetLastError",1,0}
 #endif
     ,{"USER32.DLL","CharNextA",1,0},
     {"USER32.DLL","CharPrevA",2,0},
@@ -1126,6 +1129,8 @@ static unsigned last_mods,pending_char_message,last_hwnd,pending_char_hwnd,pendi
 #include "wide-post.h"
 static struct post_queue posts;
 static unsigned posted_before_char;
+/* Independent opaque 32-bit values: never addresses used by the host. */
+static U32 parent_user_data,edit_user_data;
 #endif
 static U32 class_background;
 static unsigned winw, winh;
@@ -1313,6 +1318,7 @@ static void close_window(void)
     last_mods=pending_char_message=last_hwnd=pending_char_hwnd=pending_char_mods=0;
     posts.head=posts.count=posted_before_char=0;
     class_menu.count=0;edit_live=edit_ever=0;
+    parent_user_data=edit_user_data=0;
 #endif
     painting = 0; timer_period=0;common_live=display_dc_live=0;
     memdc_live=bitmap_live=bitmapw=bitmaph=bitmap_mono=0;
@@ -1527,8 +1533,27 @@ static const char *win_api(struct cpu *c, unsigned api, U32 *a)
     case API_GLOBALFREE:
         c->r[0]=global_free(a[0]);return 0;
     case API_LASTERROR:
-        /* Error status from supported heap, date/time and owned posting APIs. */
+        /* One interpreted thread, not the native process's error state. */
         c->r[0]=local_last_error;return 0;
+    case API_SETLASTERROR:
+        local_last_error=a[0];c->r[0]=0;return 0;
+    case API_GETWINDOWLONG:
+    case API_SETWINDOWLONG: {
+        U32 *data;
+        c->r[0]=0;
+        /* The owned parent remains live through WM_NCDESTROY. A closed
+           child or parent is invalid; no lookup outside these two handles. */
+        if(!window_live||(a[0]!=HWND_ONE&&(a[0]!=EDIT_HWND||!edit_live))){
+            local_last_error=1400;return 0;
+        }
+        if(a[1]!=0xffffffebuL){local_last_error=50;return 0;} /* GWL_USERDATA only */
+        data=a[0]==HWND_ONE?&parent_user_data:&edit_user_data;
+        c->r[0]=*data;
+        if(api==API_SETWINDOWLONG)*data=a[2];
+        /* Success preserves the previous last-error value, even if the
+           previous data was zero. Caller may explicitly clear it first. */
+        return 0;
+    }
     case API_LOADACCEL:
         c->r[0]=0;
         if(a[0]!=image||a[1]>65535uL)return 0;
@@ -1733,7 +1758,7 @@ static const char *win_api(struct cpu *c, unsigned api, U32 *a)
             if(!edit_replace((const char *)wire))return "unsupported EDIT initial text";
             edit.id=(unsigned)a[9];edit.width=(unsigned)a[6];edit.height=(unsigned)a[7];
             if(!w32_edit_open(&edit,(int)a[4],(int)a[5],(int)a[6],(int)a[7]))return 0;
-            edit_live=edit_ever=1;c->r[0]=EDIT_HWND;return 0;
+            edit_user_data=0;edit_live=edit_ever=1;c->r[0]=EDIT_HWND;return 0;
         }
 #endif
         if (window_live || !window_proc || a[0] || (a[3]!=0x00c80000uL && a[3]!=0x00ca0000uL) ||
@@ -1758,7 +1783,7 @@ static const char *win_api(struct cpu *c, unsigned api, U32 *a)
         if(class_cursor!=CURSOR_DEFAULT&&(!w32_window_cursor_kind(cursor_kind(class_cursor)))) {
             w32_window_close();return "Nano-X class cursor assignment failed";
         }
-        window_live=1;cursor_value=class_cursor;
+        parent_user_data=edit_user_data=0;window_live=1;cursor_value=class_cursor;
 #else
         window_live = 1;cursor_value=CURSOR_DEFAULT;
 #endif
@@ -2497,7 +2522,7 @@ static const char *win_api(struct cpu *c, unsigned api, U32 *a)
 #ifdef W32_WIDE_GUI
         if(edit_live&&a[0]==EDIT_HWND) {
             if(destroying||painting||common_live)return "invalid DestroyWindow for EDIT";
-            w32_edit_close();edit_live=0;c->r[0]=1;return 0;
+            w32_edit_close();edit_user_data=0;edit_live=0;c->r[0]=1;return 0;
         }
 #endif
         if (!window_live || a[0]!=HWND_ONE || destroying || painting || common_live)

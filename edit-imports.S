@@ -17,6 +17,20 @@ SetTimer:
 KillTimer:
     jmp *iat_KillTimer
 #endif
+#ifdef WITH_USERDATA
+.globl GetLastError
+GetLastError:
+    jmp *iat_GetLastError
+.globl SetLastError
+SetLastError:
+    jmp *iat_SetLastError
+.globl GetWindowLongA
+GetWindowLongA:
+    jmp *iat_GetWindowLongA
+.globl SetWindowLongA
+SetWindowLongA:
+    jmp *iat_SetWindowLongA
+#endif
 .globl ExitProcess
 ExitProcess:
     jmp *iat_ExitProcess
@@ -155,6 +169,10 @@ ilt_KERNEL32:
 #ifdef WITH_ENABLE
     .long api_GetLastError-0x400000
 #endif
+#ifdef WITH_USERDATA
+    .long api_GetLastError-0x400000
+    .long api_SetLastError-0x400000
+#endif
     .long api_lstrcmpA-0x400000
     .long 0
 ilt_USER32:
@@ -182,6 +200,10 @@ ilt_USER32:
 #endif
 #ifdef WITH_ENABLE
     .long api_EnableWindow-0x400000
+#endif
+#ifdef WITH_USERDATA
+    .long api_GetWindowLongA-0x400000
+    .long api_SetWindowLongA-0x400000
 #endif
     .long api_GetMenu-0x400000
     .long api_GetSubMenu-0x400000
@@ -221,6 +243,10 @@ iat_GetLastError: .long api_GetLastError-0x400000
 #ifdef WITH_ENABLE
 iat_GetLastError: .long api_GetLastError-0x400000
 #endif
+#ifdef WITH_USERDATA
+iat_GetLastError: .long api_GetLastError-0x400000
+iat_SetLastError: .long api_SetLastError-0x400000
+#endif
 iat_lstrcmpA: .long api_lstrcmpA-0x400000
     .long 0
 iat_USER32:
@@ -248,6 +274,10 @@ iat_MoveWindow: .long api_MoveWindow-0x400000
 #endif
 #ifdef WITH_ENABLE
 iat_EnableWindow: .long api_EnableWindow-0x400000
+#endif
+#ifdef WITH_USERDATA
+iat_GetWindowLongA: .long api_GetWindowLongA-0x400000
+iat_SetWindowLongA: .long api_SetWindowLongA-0x400000
 #endif
 iat_GetMenu: .long api_GetMenu-0x400000
 iat_GetSubMenu: .long api_GetSubMenu-0x400000
@@ -319,6 +349,16 @@ api_EnableWindow: .word 0
     .asciz "EnableWindow"
 api_GetLastError: .word 0
     .asciz "GetLastError"
+#endif
+#ifdef WITH_USERDATA
+api_GetLastError: .word 0
+    .asciz "GetLastError"
+api_SetLastError: .word 0
+    .asciz "SetLastError"
+api_GetWindowLongA: .word 0
+    .asciz "GetWindowLongA"
+api_SetWindowLongA: .word 0
+    .asciz "SetWindowLongA"
 #endif
 api_ExitProcess: .word 0
     .asciz "ExitProcess"
