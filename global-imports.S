@@ -1,5 +1,19 @@
 /* Original PE32 ordinary global-heap witness imports. */
 .text
+#ifdef WITH_FILEIO
+.globl _lopen
+_lopen:
+    jmp *iat_lopen
+.globl _lread
+_lread:
+    jmp *iat_lread
+.globl _lclose
+_lclose:
+    jmp *iat_lclose
+.globl _llseek
+_llseek:
+    jmp *iat_llseek
+#endif
 .globl ExitProcess
 ExitProcess:
     jmp *iat_ExitProcess
@@ -48,6 +62,12 @@ ilt_KERNEL32:
     .long api_lstrlenA-0x400000
     .long api_lstrcpynA-0x400000
     .long api_lstrcmpA-0x400000
+#ifdef WITH_FILEIO
+    .long api_lopen-0x400000
+    .long api_lread-0x400000
+    .long api_lclose-0x400000
+    .long api_llseek-0x400000
+#endif
     .long 0
 .section .idata$5,"aw"
 iat_KERNEL32:
@@ -62,6 +82,12 @@ iat_GetLastError: .long api_GetLastError-0x400000
 iat_lstrlenA: .long api_lstrlenA-0x400000
 iat_lstrcpynA: .long api_lstrcpynA-0x400000
 iat_lstrcmpA: .long api_lstrcmpA-0x400000
+#ifdef WITH_FILEIO
+iat_lopen: .long api_lopen-0x400000
+iat_lread: .long api_lread-0x400000
+iat_lclose: .long api_lclose-0x400000
+iat_llseek: .long api_llseek-0x400000
+#endif
     .long 0
 .section .idata$6,"aw"
 api_ExitProcess: .word 0
@@ -86,5 +112,15 @@ api_lstrcpynA: .word 0
     .asciz "lstrcpynA"
 api_lstrcmpA: .word 0
     .asciz "lstrcmpA"
+#ifdef WITH_FILEIO
+api_lopen: .word 0
+    .asciz "_lopen"
+api_lread: .word 0
+    .asciz "_lread"
+api_lclose: .word 0
+    .asciz "_lclose"
+api_llseek: .word 0
+    .asciz "_llseek"
+#endif
 .section .idata$7,"aw"
 dll_KERNEL32: .asciz "KERNEL32.DLL"

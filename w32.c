@@ -21,6 +21,10 @@ typedef uint32_t U32;
 #ifdef W32_NANOX
 #define W32_WIDE_GUI 1
 #include <sys/time.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#include <fcntl.h>
+#include <errno.h>
 #include <stdlib.h>
 #endif
 #define MAX_FILE 524288uL
@@ -77,7 +81,7 @@ enum { API_EXIT, API_MESSAGE, API_MODULE, API_REGISTER, API_CREATE,
        API_DLGSETTEXT, API_DLGGETTEXT, API_DLGSENDMESSAGE,
        API_OLDTEXTSIZE, API_TEXTCHARSET,
        API_POSTMESSAGE, API_PEEKMESSAGE,
-       API_SCREENTOCLIENT, API_CHILDFROMPOINT, API_LASTPOPUP, API_MOVEWINDOW, API_ENABLEWINDOW, API_TABTEXT, API_GETWINDOWLONG, API_SETWINDOWLONG, API_SETLASTERROR, API_LOCALTIME,
+       API_SCREENTOCLIENT, API_CHILDFROMPOINT, API_LASTPOPUP, API_MOVEWINDOW, API_ENABLEWINDOW, API_TABTEXT, API_GETWINDOWLONG, API_SETWINDOWLONG, API_SETLASTERROR, API_LOCALTIME, API_LOPEN, API_LREAD, API_LCLOSE, API_LLSEEK,
 #endif
        API_CHARNEXT, API_CHARPREV, API_STRCPYN, API_STRCMPI, API_STRCAT,
        API_FILETITLE, API_DATEFORMAT, API_TIMEFORMAT, API_LOCALEINFO,
@@ -185,7 +189,11 @@ static struct api { const char *dll; const char *name; unsigned argc; U32 iat; }
     {"USER32.DLL","GetWindowLongA",2,0},
     {"USER32.DLL","SetWindowLongA",3,0},
     {"KERNEL32.DLL","SetLastError",1,0},
-    {"KERNEL32.DLL","GetLocalTime",1,0}
+    {"KERNEL32.DLL","GetLocalTime",1,0},
+    {"KERNEL32.DLL","_lopen",2,0},
+    {"KERNEL32.DLL","_lread",3,0},
+    {"KERNEL32.DLL","_lclose",1,0},
+    {"KERNEL32.DLL","_llseek",3,0}
 #endif
     ,{"USER32.DLL","CharNextA",1,0},
     {"USER32.DLL","CharPrevA",2,0},
@@ -863,6 +871,116 @@ static const char *local_clock_api(U32 address,U32 *result)
     for(i=0;i<8u;++i){wire[2u*i]=(U8)words[i];wire[2u*i+1u]=(U8)(words[i]>>8);}
     if(!ascii_write(address,wire,sizeof wire))return "invalid GetLocalTime SYSTEMTIME destination";
     return 0;
+}
+#endif
+#ifdef W32_WIDE_GUI
+#include "file-model.h"
+#define FILE_DIR "/w32files"
+#define FILE_FD 3
+static struct file_model file_state;
+static char file_authorized[FILE_NAME_CAP];
+static struct stat file_stat;
+static int file_ready;
+static unsigned file_error=5u;
+static int file_regular(const struct stat *st)
+{
+    return S_ISREG(st->st_mode)&&st->st_nlink==1&&st->st_uid==geteuid()&&
+           !(st->st_mode&(S_IWGRP|S_IWOTH|S_ISUID|S_ISGID))&&st->st_size>=0;
+}
+static int file_same(const struct stat *a,const struct stat *b)
+{
+    return a->st_dev==b->st_dev&&a->st_ino==b->st_ino&&a->st_mode==b->st_mode&&
+           a->st_uid==b->st_uid&&a->st_nlink==b->st_nlink&&a->st_size==b->st_size&&
+           a->st_mtime==b->st_mtime&&a->st_ctime==b->st_ctime;
+}
+/* The native launcher explicitly provides descriptor 3 with ordinary
+   read-only shell redirection. We do not open a pathname supplied by a
+   PE. The given directory and pathname are checked only as metadata to
+   match that already-opened capability; an invalid capability is never read. */
+static void file_prepare(void)
+{
+    const char *name=getenv("W32FILE");
+    char path[sizeof FILE_DIR+FILE_NAME_CAP+1u];
+    struct stat dir,entry,fd;
+    int flags;
+    if(!name||!*name)return;
+    if(!file_name_valid(name)){file_error=123u;return;}
+    strcpy(file_authorized,name);
+    if(lstat(FILE_DIR,&dir)<0||!S_ISDIR(dir.st_mode)||dir.st_uid!=geteuid()||
+       (dir.st_mode&0777u)!=0700u)return;
+    strcpy(path,FILE_DIR "/");strcat(path,name);
+    if(lstat(path,&entry)<0){if(errno==ENOENT)file_error=2u;return;}
+    if(!file_regular(&entry)||entry.st_dev!=dir.st_dev)return;
+    if((U32)entry.st_size>FILE_SIZE_CAP){file_error=223u;return;}
+    flags=fcntl(FILE_FD,F_GETFL);
+    if(flags<0||(flags&O_ACCMODE)!=O_RDONLY||fstat(FILE_FD,&fd)<0||
+       !file_regular(&fd)||!file_same(&entry,&fd))return;
+    /* A subsequently launched Nano-X server must not inherit this file. */
+    if(fcntl(FILE_FD,F_SETFD,FD_CLOEXEC)<0)return;
+    file_stat=fd;file_state.size=(U32)fd.st_size;file_ready=1;
+}
+static int file_still_valid(void)
+{
+    struct stat st;
+    return file_ready&&fstat(FILE_FD,&st)>=0&&file_regular(&st)&&file_same(&file_stat,&st);
+}
+static int file_release_all(void)
+{
+    unsigned i,remaining=0;
+    if(!file_ready)return 1;
+    for(i=0;i<FILE_SLOT_CAP;++i)if(file_state.slots[i].handle){
+        ++remaining;file_slot_close(&file_state.slots[i]);
+    }
+    file_ready=0;
+    if(close(FILE_FD)<0)return 0;
+    printf("W32 FILE CAPABILITY CLOSED: %u remaining guest handles released\n",remaining);
+    return 1;
+}
+static const char *legacy_file_api(unsigned api,U32 *a,U32 *result)
+{
+    struct file_slot *slot;
+    U32 h;
+    unsigned n,done;
+    U8 buf[FILE_READ_CAP];
+    int got;
+    *result=0xffffffffuL; /* HFILE_ERROR / unsigned UINT error */
+    if(api==API_LOPEN){
+        unsigned terminated;
+        if(a[1]!=0u&&a[1]!=0x40u){local_last_error=5u;return 0;}
+        if(!ascii_scan(a[0],buf,FILE_NAME_CAP,&n,&terminated))return "invalid _lopen counted path";
+        if(!terminated||!file_name_valid((const char *)buf)){local_last_error=123u;return 0;}
+        if(!file_authorized[0]||!file_name_equal((const char *)buf,file_authorized)){
+            local_last_error=5u;return 0;
+        }
+        if(!file_ready){local_last_error=file_error;return 0;}
+        if(!file_still_valid()){local_last_error=30u;return 0;}
+        h=file_slot_open(&file_state);
+        if(!h){local_last_error=4u;return 0;}
+        *result=h;return 0;
+    }
+    slot=file_slot_find(&file_state,a[0]);
+    if(!file_ready||!slot){local_last_error=6u;return 0;}
+    if(api==API_LCLOSE){file_slot_close(slot);*result=0;return 0;}
+    if(!file_still_valid()){local_last_error=30u;return 0;}
+    if(api==API_LLSEEK){
+        if(!file_slot_seek(&file_state,slot,a[1],a[2],result))local_last_error=87u;
+        return 0;
+    }
+    if(a[2]>FILE_READ_CAP){local_last_error=87u;return 0;}
+    if(!a[2]){*result=0;return 0;}
+    n=(unsigned)a[2];
+    if(!ascii_span(a[1],n,P_WRITE))return "invalid _lread guest destination";
+    if((U32)n>file_state.size-slot->pos)n=(unsigned)(file_state.size-slot->pos);
+    if(!n){*result=0;return 0;}
+    if(lseek(FILE_FD,(off_t)slot->pos,SEEK_SET)!=(off_t)slot->pos){local_last_error=30u;return 0;}
+    /* Only commit the exact bytes after a complete bounded native read. */
+    for(done=0;done<n;done+=(unsigned)got){
+        got=read(FILE_FD,buf+done,n-done);
+        if(got<=0||(unsigned)got>n-done){local_last_error=30u;return 0;}
+    }
+    if(!file_still_valid()){local_last_error=30u;return 0;}
+    if(!ascii_write(a[1],buf,n))return "invalid _lread guest destination";
+    slot->pos+=n;*result=n;return 0;
 }
 #endif
 static const char *string_api(unsigned api,U32 *a,U32 *result)
@@ -1576,6 +1694,11 @@ static const char *win_api(struct cpu *c, unsigned api, U32 *a)
     case API_LASTERROR:
         /* One interpreted thread, not the native process's error state. */
         c->r[0]=local_last_error;return 0;
+    case API_LOPEN:
+    case API_LREAD:
+    case API_LCLOSE:
+    case API_LLSEEK:
+        return legacy_file_api(api,a,&c->r[0]);
     case API_LOCALTIME:
         return local_clock_api(a[0],&c->r[0]);
     case API_SETLASTERROR:
@@ -2976,6 +3099,9 @@ int main(int argc, char **argv)
         if(!wide_cleanup_ok)return 128;
 #endif
         return 126; }
+#ifdef W32_WIDE_GUI
+    if(apis[API_LOPEN].iat)file_prepare();
+#endif
     error = run_pe(&result);
 #if !defined(W32_ELKS_WIDE) || defined(W32_WIDE_GUI)
     close_window();
@@ -2983,6 +3109,7 @@ int main(int argc, char **argv)
 #ifdef W32_WIDE_GUI
     global_release_all();
     local_release_all();
+    if(!file_release_all()){release_sections();fprintf(stderr,"w32: file capability close failed\n");return 128;}
 #endif
     release_sections();
 #ifdef W32_ELKS_WIDE
