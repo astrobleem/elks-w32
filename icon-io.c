@@ -1,5 +1,6 @@
 /* Numeric private PE icon resources, independently implemented bounded
    classic DIB/AND-mask decode. Only shared process-owned icon tokens. */
+#include "wire-store.h"
 #include <string.h>
 #include "icon-io.h"
 typedef uint8_t U8;
@@ -11,8 +12,8 @@ typedef uint32_t U32;
 #define ICON_GROUP_MAX 8u
 #define ICON_DATA_MAX 744uL
 static struct icon_slot { unsigned id; struct w32_icon icon; } icons[ICON_SLOTS];
-static unsigned le16(const U8 *p){return (unsigned)p[0]|((unsigned)p[1]<<8);}
-static U32 le32(const U8 *p){return (U32)le16(p)|((U32)le16(p+2)<<16);}
+static unsigned le16(const U8 *p){return w32_load_le16(p);}
+static U32 le32(const U8 *p){return w32_load_le32(p);}
 static int read_part(U32 at,U32 len,U32 off,U8 *out,unsigned n)
 {
     return off<=len&&(U32)n<=len-off&&at<=0xffffffffuL-off&&

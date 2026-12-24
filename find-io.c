@@ -11,8 +11,8 @@ typedef uint8_t U8;
 typedef uint32_t U32;
 static struct find_state {U32 address,owner,buffer,flags,message;unsigned cap;} state;
 static U32 extended_error;
-static unsigned rd16(const U8 *p){return (unsigned)p[0]|((unsigned)p[1]<<8);}
-static U32 rd32(const U8 *p){return (U32)rd16(p)|((U32)rd16(p+2)<<16);}
+static unsigned rd16(const U8 *p){return w32_load_le16(p);}
+static U32 rd32(const U8 *p){return w32_load_le32(p);}
 
 static int read_structure(U32 address,U8 *b)
 {

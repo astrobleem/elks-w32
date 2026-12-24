@@ -255,20 +255,13 @@ static int redraw_children(void)
     for(j=0;j<model.count;++j)if(!draw_child(j))return 0;
     GrFlush();return 1;
 }
-static int find_refresh(void)
+/* Same exact owned OK-button refresh for the two mutually exclusive
+ * common dialogs, with their original enable criteria. */
+static __attribute__((noinline)) int choice_refresh(int file)
 {
     unsigned i=id_index(1u);
-    if(!find_mode||i==W32_DLG_ITEMS)return 0;
-    control_disabled[i]=entry.len==0;
-    if(!shown)return 1;
-    if(control_disabled[i]&&GrGetFocus()==child[i])return w32_dialog_set_focus(token+1u+entry_item);
-    return redraw_children();
-}
-static int file_refresh(void)
-{
-    unsigned i=id_index(1u);
-    if(!file_mode||i==W32_DLG_ITEMS)return 0;
-    control_disabled[i]=!w32_filepick_matches(&file_pick,entry.text);
+    if((file?!file_mode:!find_mode)||i==W32_DLG_ITEMS)return 0;
+    control_disabled[i]=file?!w32_filepick_matches(&file_pick,entry.text):entry.len==0;
     if(!shown)return 1;
     if(control_disabled[i]&&GrGetFocus()==child[i])return w32_dialog_set_focus(token+1u+entry_item);
     return redraw_children();
@@ -277,7 +270,7 @@ static int file_select(void)
 {
     if(!dedit_set(&entry,file_pick.name)||!dedit_selection(&entry,0,0xffffffffUL)||
        !w32_dialog_set_focus(token+1u+entry_item))return 0;
-    return file_refresh();
+    return choice_refresh(1);
 }
 unsigned w32_dialog_handle(void){return token;}
 unsigned w32_dialog_first_focus(void){return token?token+1u+model.first_focus:0;}
@@ -382,24 +375,53 @@ static void find_item(unsigned kind,unsigned id,unsigned x,unsigned y,unsigned w
     c->kind=kind;c->id=id;c->x=x;c->y=y;c->width=w;c->height=h;c->style=style;
     strcpy(c->text,text);control_disabled[i]=disabled!=0;
 }
+/* These are native, project-owned widget positions, not guest supplied
+ * layout data. Shared compact constants keep both code banks usable. */
+struct choice_item {
+    unsigned id;
+    uint8_t kind,x,y,w,h,style;
+    const char *text;
+    uint8_t hide,disable;
+};
+static const struct choice_item find_items[]={
+    {101,W32_DLG_STATIC,6,6,124,10,0,"Find what:",0,0},
+    {FIND_EDIT,W32_DLG_EDIT,6,19,124,14,0,"",0,0},
+    {FIND_WHOLE,FIND_CHECK,6,39,124,10,0,"Match whole word",W32_FR_HIDEWHOLEWORD>>10,W32_FR_NOWHOLEWORD>>10},
+    {FIND_CASE,FIND_CHECK,6,51,124,10,0,"Match case",W32_FR_HIDEMATCHCASE>>10,W32_FR_NOMATCHCASE>>10},
+    {FIND_UP,FIND_RADIO,6,63,48,12,0,"Up",W32_FR_HIDEUPDOWN>>10,W32_FR_NOUPDOWN>>10},
+    {FIND_DOWN,FIND_RADIO,58,63,50,12,0,"Down",W32_FR_HIDEUPDOWN>>10,W32_FR_NOUPDOWN>>10},
+    {1,W32_DLG_BUTTON,140,19,54,16,1,"Find Next",0,0},
+    {2,W32_DLG_BUTTON,140,39,54,16,0,"Cancel",0,0}
+};
+static const struct choice_item file_items[]={
+    {101,W32_DLG_STATIC,6,6,124,10,0,"File name:",0,0},
+    {FIND_EDIT,W32_DLG_EDIT,6,19,124,14,0,"",0,0},
+    {102,W32_DLG_STATIC,6,38,124,10,0,"Authorized file:",0,0},
+    {FILE_CHOICE_ID,W32_DLG_STATIC,6,50,124,15,0,"",0,0},
+    {104,W32_DLG_STATIC,6,68,124,10,0,"",0,0},
+    {1,W32_DLG_BUTTON,140,19,54,16,1,"",0,0},
+    {2,W32_DLG_BUTTON,140,39,54,16,0,"Cancel",0,0}
+};
+static __attribute__((noinline)) void choice_load(const struct choice_item *p,unsigned count,unsigned flags)
+{
+    while(count--){
+        if(!(flags&p->hide))find_item(p->kind,p->id,p->x,p->y,p->w,p->h,p->text,p->style,(flags&p->disable)!=0);
+        ++p;
+    }
+}
+static __attribute__((noinline)) void choice_model(const char *title)
+{
+    memset(&model,0,sizeof model);memset(control_disabled,0,sizeof control_disabled);
+    model.style=0x80c80001UL;model.x=184;model.y=50;model.width=200;model.height=80;
+    strcpy(model.title,title);model.first_focus=1;
+}
 int w32_dialog_open_find(const char *text,unsigned cap,uint32_t flags)
 {
     if(dialog||next_token>DLG_TOKEN_LAST||!cap||cap>DEDIT_CAP)return 0;
-    memset(&model,0,sizeof model);memset(control_disabled,0,sizeof control_disabled);
+    choice_model("Find");
     file_mode=0;find_mode=1;find_limit=cap-1u;find_options=flags&7uL;
-    model.style=0x80c80001UL;model.x=184;model.y=50;model.width=200;model.height=80;
-    strcpy(model.title,"Find");model.first_focus=1;
-    find_item(W32_DLG_STATIC,101,6,6,124,10,"Find what:",0,0);
-    find_item(W32_DLG_EDIT,FIND_EDIT,6,19,124,14,"",0,0);
-    if(!(flags&W32_FR_HIDEWHOLEWORD))find_item(FIND_CHECK,FIND_WHOLE,6,39,124,10,"Match whole word",0,flags&W32_FR_NOWHOLEWORD);
-    if(!(flags&W32_FR_HIDEMATCHCASE))find_item(FIND_CHECK,FIND_CASE,6,51,124,10,"Match case",0,flags&W32_FR_NOMATCHCASE);
-    if(!(flags&W32_FR_HIDEUPDOWN)){
-        find_item(FIND_RADIO,FIND_UP,6,63,48,12,"Up",0,flags&W32_FR_NOUPDOWN);
-        find_item(FIND_RADIO,FIND_DOWN,58,63,50,12,"Down",0,flags&W32_FR_NOUPDOWN);
-    }
-    find_item(W32_DLG_BUTTON,1,140,19,54,16,"Find Next",1,0);
-    find_item(W32_DLG_BUTTON,2,140,39,54,16,"Cancel",0,0);
-    if(!open_model()||!dedit_set(&entry,text)||!find_refresh()||
+    choice_load(find_items,sizeof find_items/sizeof find_items[0],(unsigned)(flags>>10));
+    if(!open_model()||!dedit_set(&entry,text)||!choice_refresh(0)||
        !dedit_selection(&entry,0,0xffffffffUL)||!w32_dialog_show()){
         w32_dialog_close();return 0;
     }
@@ -444,19 +466,14 @@ int w32_dialog_file_pick(const struct w32_file_pick *pick)
     unsigned msg,wp,target,previous=w32_window_focus();
     int answer=-1,k,done=0;
     if(dialog||next_token>DLG_TOKEN_LAST)return -1;
-    memset(&model,0,sizeof model);memset(control_disabled,0,sizeof control_disabled);
+    choice_model(pick->title);
     file_pick=*pick;file_mode=1;find_mode=0;
-    model.style=0x80c80001UL;model.x=184;model.y=50;model.width=200;model.height=80;
-    strcpy(model.title,pick->title);model.first_focus=1;
-    find_item(W32_DLG_STATIC,101,6,6,124,10,"File name:",0,0);
-    find_item(W32_DLG_EDIT,FIND_EDIT,6,19,124,14,"",0,0);
-    find_item(W32_DLG_STATIC,102,6,38,124,10,"Authorized file:",0,0);
-    find_item(pick->matching?FILE_CHOICE:W32_DLG_STATIC,FILE_CHOICE_ID,6,50,124,15,
-              pick->matching?pick->name:"No matching file",0,0);
-    find_item(W32_DLG_STATIC,104,6,68,124,10,pick->filter,0,0);
-    find_item(W32_DLG_BUTTON,1,140,19,54,16,pick->save?"Save":"Open",1,0);
-    find_item(W32_DLG_BUTTON,2,140,39,54,16,"Cancel",0,0);
-    if(!open_model()||!dedit_set(&entry,pick->initial)||!file_refresh()||
+    choice_load(file_items,sizeof file_items/sizeof file_items[0],0);
+    model.item[3].kind=pick->matching?FILE_CHOICE:W32_DLG_STATIC;
+    strcpy(model.item[3].text,pick->matching?pick->name:"No matching file");
+    strcpy(model.item[4].text,pick->filter);
+    strcpy(model.item[5].text,pick->save?"Save":"Open");
+    if(!open_model()||!dedit_set(&entry,pick->initial)||!choice_refresh(1)||
        !dedit_selection(&entry,0,0xffffffffUL)||!w32_dialog_show())goto finish;
     while(!done){
         GrGetNextEvent(&ev);
@@ -562,8 +579,7 @@ int w32_dialog_set_text(uint32_t id,const char *s)
     if(i==W32_DLG_ITEMS)return 0;
     if(i==entry_item){
         if(!dedit_set(&entry,s))return 0;
-        if(file_mode)return file_refresh()?1:0;
-        return find_mode?(find_refresh()?1:0):2;
+        return (file_mode||find_mode)?(choice_refresh(file_mode!=0)?1:0):2;
     }
     n=(unsigned)strlen(s);if(!n||n>W32_DLG_TEXT)return 0;
     for(j=0;j<n;++j)if((unsigned char)s[j]<32u||(unsigned char)s[j]>126u||s[j]=='&')return 0;
@@ -651,8 +667,7 @@ int w32_dialog_event(const GR_EVENT *e,unsigned *msg,unsigned *wp,unsigned *targ
             }
             changed=dedit_char(&entry,e->keystroke.ch);
             if(!changed)return 1;
-            if(file_mode)return changed>0?(file_refresh()?1:-1):1;
-            if(find_mode)return changed>0?(find_refresh()?1:-1):1;
+            if(file_mode||find_mode)return changed>0?(choice_refresh(file_mode!=0)?1:-1):1;
             last_note=changed>0?0x0400u:0x0501u;
         }else{
             if(model.item[i].kind==FILE_CHOICE&&e->keystroke.ch==' ')return file_select()?1:-1;

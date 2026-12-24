@@ -1513,6 +1513,10 @@ dialog_edit_message:
         if(api==API_TEXTOUT)return w32_print_api(PRINT_DRAW,a,&c->r[0]);
         if(api==API_DEVCAPS)return w32_print_api(PRINT_CAPS,a,&c->r[0]);
         if(api==API_BKMODE)return w32_print_api(PRINT_BKMODE,a,&c->r[0]);
+        if(api==API_TEXTMETRICS)return w32_print_api(PRINT_METRICS,a,&c->r[0]);
+        if(api==API_TEXTSIZE)return w32_print_api(PRINT_TEXTSIZE,a,&c->r[0]);
+        if(api==API_TEXTCHARSET)return w32_print_api(PRINT_CHARSET,a,&c->r[0]);
+        if(api==API_TABTEXT)return w32_print_api(PRINT_TAB,a,&c->r[0]);
     }
 #endif
     d=lookup_dc(a[0]);

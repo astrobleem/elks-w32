@@ -1,12 +1,13 @@
 /* Ordinary medium-model resource parsing. The checked resource read remains
  * in the interpreter, with no native pointer derived from a guest address. */
+#include "wire-store.h"
 #include "resource-io.h"
 #include "icon-io.h"
 typedef uint8_t U8;
 typedef uint32_t U32;
 static U32 resource_rva,resource_size;
-static unsigned r16(const U8 *p){return (unsigned)p[0]|((unsigned)p[1]<<8);}
-static U32 r32(const U8 *p){return (U32)r16(p)|((U32)r16(p+2)<<16);}
+static unsigned r16(const U8 *p){return w32_load_le16(p);}
+static U32 r32(const U8 *p){return w32_load_le32(p);}
 static int in_range(U32 at,U32 bytes,U32 limit){return at<=limit&&bytes<=limit-at;}
 #define resource_read w32_resource_read
 #include "wide-resource.h"

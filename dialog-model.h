@@ -1,6 +1,7 @@
 #ifndef W32_DIALOG_MODEL_H
 #define W32_DIALOG_MODEL_H
 #include <stdint.h>
+#include "wire-store.h"
 #define W32_DLG_RESOURCE_MAX 1024u
 #define W32_DLG_ITEMS 8u
 #define W32_DLG_TEMPLATE_ITEMS 6u
@@ -26,8 +27,8 @@ struct w32_dialog_template {
  * and pushbuttons, plus one standard single-line EDIT; no custom classes,
  * fonts, creation data or unrelated styles.
  * Decodes only an independently checked, bounded read-only resource copy. */
-static unsigned dlg16(const uint8_t *p){return (unsigned)p[0]|((unsigned)p[1]<<8);}
-static uint32_t dlg32(const uint8_t *p){return (uint32_t)dlg16(p)|((uint32_t)dlg16(p+2)<<16);}
+static unsigned dlg16(const uint8_t *p){return w32_load_le16(p);}
+static uint32_t dlg32(const uint8_t *p){return w32_load_le32(p);}
 static int dlg_word(const uint8_t *b,unsigned size,unsigned *pos,unsigned *v)
 {
     if(*pos>size||2u>size-*pos)return 0;
