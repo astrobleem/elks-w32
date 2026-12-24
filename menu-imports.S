@@ -44,6 +44,17 @@ GetFocus:
 .globl GetLastActivePopup
 GetLastActivePopup:
     jmp *iat_GetLastActivePopup
+#ifdef WITH_FIND
+.globl RegisterWindowMessageA
+RegisterWindowMessageA:
+    jmp *iat_RegisterWindowMessageA
+.globl FindTextA
+FindTextA:
+    jmp *iat_FindTextA
+.globl CommDlgExtendedError
+CommDlgExtendedError:
+    jmp *iat_CommDlgExtendedError
+#endif
 #ifdef WITH_DIALOG_EDIT
 .globl SendDlgItemMessageA
 SendDlgItemMessageA:
@@ -135,6 +146,9 @@ TranslateAcceleratorA:
     .long ilt_KERNEL32-0x400000,0,0,dll_KERNEL32-0x400000,iat_KERNEL32-0x400000
     .long ilt_USER32-0x400000,0,0,dll_USER32-0x400000,iat_USER32-0x400000
     .long ilt_GDI32-0x400000,0,0,dll_GDI32-0x400000,iat_GDI32-0x400000
+#ifdef WITH_FIND
+    .long ilt_COMDLG32-0x400000,0,0,dll_COMDLG32-0x400000,iat_COMDLG32-0x400000
+#endif
 .section .idata$4,"aw"
 ilt_KERNEL32:
     .long api_ExitProcess-0x400000
@@ -159,6 +173,9 @@ ilt_USER32:
     .long api_SetDlgItemTextA-0x400000
     .long api_GetFocus-0x400000
     .long api_GetLastActivePopup-0x400000
+#ifdef WITH_FIND
+    .long api_RegisterWindowMessageA-0x400000
+#endif
 #ifdef WITH_DIALOG_EDIT
     .long api_SendDlgItemMessageA-0x400000
     .long api_SendMessageA-0x400000
@@ -191,6 +208,12 @@ ilt_GDI32:
     .long api_PatBlt-0x400000
     .long api_DeleteObject-0x400000
     .long 0
+#ifdef WITH_FIND
+ilt_COMDLG32:
+    .long api_FindTextA-0x400000
+    .long api_CommDlgExtendedError-0x400000
+    .long 0
+#endif
 .section .idata$5,"aw"
 iat_KERNEL32:
 iat_ExitProcess: .long api_ExitProcess-0x400000
@@ -215,6 +238,9 @@ iat_GetDlgItemTextA: .long api_GetDlgItemTextA-0x400000
 iat_SetDlgItemTextA: .long api_SetDlgItemTextA-0x400000
 iat_GetFocus: .long api_GetFocus-0x400000
 iat_GetLastActivePopup: .long api_GetLastActivePopup-0x400000
+#ifdef WITH_FIND
+iat_RegisterWindowMessageA: .long api_RegisterWindowMessageA-0x400000
+#endif
 #ifdef WITH_DIALOG_EDIT
 iat_SendDlgItemMessageA: .long api_SendDlgItemMessageA-0x400000
 iat_SendMessageA: .long api_SendMessageA-0x400000
@@ -247,6 +273,12 @@ iat_SelectObject: .long api_SelectObject-0x400000
 iat_PatBlt: .long api_PatBlt-0x400000
 iat_DeleteObject: .long api_DeleteObject-0x400000
     .long 0
+#ifdef WITH_FIND
+iat_COMDLG32:
+iat_FindTextA: .long api_FindTextA-0x400000
+iat_CommDlgExtendedError: .long api_CommDlgExtendedError-0x400000
+    .long 0
+#endif
 .section .idata$6,"aw"
 api_ExitProcess: .word 0
     .asciz "ExitProcess"
@@ -279,6 +311,14 @@ api_GetFocus: .word 0
     .asciz "GetFocus"
 api_GetLastActivePopup: .word 0
     .asciz "GetLastActivePopup"
+#ifdef WITH_FIND
+api_RegisterWindowMessageA: .word 0
+    .asciz "RegisterWindowMessageA"
+api_FindTextA: .word 0
+    .asciz "FindTextA"
+api_CommDlgExtendedError: .word 0
+    .asciz "CommDlgExtendedError"
+#endif
 #ifdef WITH_DIALOG_EDIT
 api_SendDlgItemMessageA: .word 0
     .asciz "SendDlgItemMessageA"
@@ -342,3 +382,6 @@ api_TranslateAcceleratorA: .word 0
 dll_KERNEL32: .asciz "KERNEL32.DLL"
 dll_USER32: .asciz "USER32.DLL"
 dll_GDI32: .asciz "GDI32.DLL"
+#ifdef WITH_FIND
+dll_COMDLG32: .asciz "COMDLG32.DLL"
+#endif

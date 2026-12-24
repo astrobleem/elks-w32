@@ -2,7 +2,8 @@
 #define W32_DIALOG_MODEL_H
 #include <stdint.h>
 #define W32_DLG_RESOURCE_MAX 1024u
-#define W32_DLG_ITEMS 6u
+#define W32_DLG_ITEMS 8u
+#define W32_DLG_TEMPLATE_ITEMS 6u
 #define W32_DLG_TEXT 48u
 #define W32_DLG_STATIC 0x82u
 #define W32_DLG_BUTTON 0x80u
@@ -61,7 +62,7 @@ static int dlg_parse(const uint8_t *b,unsigned size,struct w32_dialog_template *
     if((d->style&mandatory)!=mandatory||(d->style&~allowed)||dlg32(b+4))return 0;
     d->count=dlg16(b+8);d->x=dlg16(b+10);d->y=dlg16(b+12);
     d->width=dlg16(b+14);d->height=dlg16(b+16);
-    if(!d->count||d->count>W32_DLG_ITEMS||d->x>320u||d->y>240u||
+    if(!d->count||d->count>W32_DLG_TEMPLATE_ITEMS||d->x>320u||d->y>240u||
        d->width<48u||d->width>320u||d->height<24u||d->height>240u)return 0;
     if(!dlg_word(b,size,&pos,&v)||v||!dlg_word(b,size,&pos,&v)||v||
        !dlg_text(b,size,&pos,d->title,0)||!d->title[0])return 0;

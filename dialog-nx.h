@@ -4,6 +4,8 @@
 /* One ordinary, owned modeless dialog and bounded standard controls.
  * Numeric guest tokens are separate from all actual Nano-X window IDs. */
 int w32_dialog_open(uint32_t resource);
+int w32_dialog_open_find(const char *text,unsigned cap,uint32_t flags);
+uint32_t w32_dialog_find_options(void);
 unsigned w32_dialog_handle(void);
 unsigned w32_dialog_first_focus(void);
 unsigned w32_dialog_focus(void);

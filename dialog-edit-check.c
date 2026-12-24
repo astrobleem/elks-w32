@@ -4,7 +4,7 @@
 int main(void)
 {
     struct dlg_edit e,copy;
-    assert(dedit_set(&e,"Seed")&&e.len==4&&e.caret==0);
+    assert(dedit_init(&e,"Seed",48)&&e.len==4&&e.caret==0);
     assert(dedit_selection(&e,0,0xffffffffUL)&&dedit_first(&e)==0&&dedit_last(&e)==4);
     assert(dedit_char(&e,'a')==1&&!strcmp(e.text,"a"));
     assert(dedit_char(&e,'b')==1&&dedit_char(&e,'c')==1);
@@ -23,6 +23,13 @@ int main(void)
     assert(!dedit_set(&e,"bad\rtext")&&!memcmp(&e,&copy,sizeof e));
     assert(dedit_selection(&e,0,48)&&dedit_char(&e,8)==1&&!e.len&&!e.text[0]);
     assert(dedit_set(&e,"")&&e.len==0);
+    {
+        char full[256];memset(full,'q',255);full[255]=0;
+        assert(dedit_init(&e,full,255)&&e.len==255&&dedit_nav(&e,0x23,0));
+        copy=e;assert(dedit_char(&e,'x')==-1&&!memcmp(&e,&copy,sizeof e));
+        assert(dedit_char(&e,8)==1&&e.len==254&&dedit_char(&e,'x')==1&&e.len==255);
+        assert(dedit_init(&e,"",0)&&dedit_char(&e,'x')==-1);
+    }
     puts("Bounded dialog single-line EDIT selection, text, navigation and full-buffer checks passed");
     return 0;
 }

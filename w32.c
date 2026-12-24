@@ -77,7 +77,7 @@ enum { API_EXIT, API_MESSAGE, API_MODULE, API_REGISTER, API_CREATE,
        API_DLGSETTEXT, API_DLGGETTEXT, API_DLGSENDMESSAGE,
        API_OLDTEXTSIZE, API_TEXTCHARSET,
        API_POSTMESSAGE, API_PEEKMESSAGE,
-       API_SCREENTOCLIENT, API_CHILDFROMPOINT, API_LASTPOPUP, API_MOVEWINDOW, API_ENABLEWINDOW, API_TABTEXT, API_GETWINDOWLONG, API_SETWINDOWLONG, API_SETLASTERROR, API_LOCALTIME, API_LOPEN, API_LREAD, API_LCLOSE, API_LLSEEK, API_LCREAT, API_LWRITE, API_FINDFIRST, API_FINDCLOSE, API_FOREGROUND, API_LOADICON, API_CREATEFONT, API_OPENCLIP, API_CLOSECLIP, API_CLIPFORMAT, API_REGMSG, API_GETSYSMENU, API_GETPROFILE, API_CREATEDIALOG, API_ISDIALOG,
+       API_SCREENTOCLIENT, API_CHILDFROMPOINT, API_LASTPOPUP, API_MOVEWINDOW, API_ENABLEWINDOW, API_TABTEXT, API_GETWINDOWLONG, API_SETWINDOWLONG, API_SETLASTERROR, API_LOCALTIME, API_LOPEN, API_LREAD, API_LCLOSE, API_LLSEEK, API_LCREAT, API_LWRITE, API_FINDFIRST, API_FINDCLOSE, API_FOREGROUND, API_LOADICON, API_CREATEFONT, API_OPENCLIP, API_CLOSECLIP, API_CLIPFORMAT, API_REGMSG, API_GETSYSMENU, API_GETPROFILE, API_CREATEDIALOG, API_ISDIALOG, API_FINDTEXT, API_COMMDLGERROR,
 #endif
        API_CHARNEXT, API_CHARPREV, API_STRCPYN, API_STRCMPI, API_STRCAT,
        API_FILETITLE, API_DATEFORMAT, API_TIMEFORMAT, API_LOCALEINFO,
@@ -204,7 +204,9 @@ static struct api { const char *dll; const char *name; unsigned argc; U32 iat; }
     {"USER32.DLL","GetSystemMenu",2,0},
     {"KERNEL32.DLL","GetProfileStringA",5,0},
     {"USER32.DLL","CreateDialogParamA",5,0},
-    {"USER32.DLL","IsDialogMessageA",2,0}
+    {"USER32.DLL","IsDialogMessageA",2,0},
+    {"COMDLG32.DLL","FindTextA",1,0},
+    {"COMDLG32.DLL","CommDlgExtendedError",0,0}
 #endif
     ,{"USER32.DLL","CharNextA",1,0},
     {"USER32.DLL","CharPrevA",2,0},
@@ -1005,7 +1007,6 @@ static unsigned initial_invalid, paint_erase, next_paint_erase, pending_char, la
 #ifdef W32_WIDE_GUI
 static unsigned last_mods,pending_char_message,last_hwnd,pending_char_hwnd,pending_char_mods;
 #include "wide-edit.h"
-#include "wide-clipboard.h"
 #include "wide-post.h"
 #include "wide-sysmenu.h"
 static struct post_queue posts;
@@ -1014,6 +1015,7 @@ static unsigned posted_before_char;
 static U32 parent_user_data,edit_user_data,dialog_proc;
 static unsigned dialog_destroying;
 #include "dialog-nx.h"
+#include "find-io.h"
 #endif
 static U32 class_background;
 static unsigned winw, winh;
@@ -1215,7 +1217,7 @@ static void close_window(void)
     last_mods=pending_char_message=last_hwnd=pending_char_hwnd=pending_char_mods=0;
     posts.head=posts.count=posted_before_char=0;
     class_menu.count=0;edit_live=edit_ever=0;edit_undo_clear();sysmenu_reset();
-    parent_user_data=edit_user_data=dialog_proc=0;dialog_destroying=0;
+    parent_user_data=edit_user_data=dialog_proc=0;dialog_destroying=0;w32_find_clear();
 #endif
     painting = 0; timer_period=0;common_live=display_dc_live=0;
     memdc_live=bitmap_live=bitmapw=bitmaph=bitmap_mono=0;
@@ -1223,7 +1225,7 @@ static void close_window(void)
 }
 enum continuation { CB_DISPATCH, CB_NCCREATE, CB_CREATE, CB_SIZE, CB_SHOWSIZE, CB_UPDATE, CB_DEFAULT_CLOSE, CB_DESTROY, CB_NCDESTROY
 #ifdef W32_WIDE_GUI
-    , CB_ACCEL, CB_EDIT_UPDATE, CB_EDIT_CHANGE, CB_EDIT_LIMIT, CB_DLG_INIT, CB_DLG_ROUTE, CB_DLG_DISPATCH, CB_DLG_DESTROY, CB_DLG_NCDESTROY, CB_DLG_EDIT_UPDATE
+    , CB_ACCEL, CB_EDIT_UPDATE, CB_EDIT_CHANGE, CB_EDIT_LIMIT, CB_DLG_INIT, CB_DLG_ROUTE, CB_DLG_DISPATCH, CB_DLG_DESTROY, CB_DLG_NCDESTROY, CB_DLG_EDIT_UPDATE, CB_FIND_OWNER_CLOSE
 #endif
 };
 
@@ -1257,6 +1259,22 @@ static int start_dialog_edit_update(struct cpu *c,U32 handle)
     if(!w32_dialog_is_edit(handle)||dialog_destroying)return 0;
     if(!start_dialog_callback(c,CB_DLG_EDIT_UPDATE,WM_COMMAND,((U32)EN_UPDATE<<16)|w32_dialog_control_id(handle),handle))return 0;
     c->frames[c->depth-1u].value=handle;return 1;
+}
+static const char *notify_find(struct cpu *c,U32 event,unsigned owner_close)
+{
+    U32 address=w32_find_address(),msg=w32_find_message();
+    unsigned mode=owner_close?CB_FIND_OWNER_CLOSE:CB_DLG_ROUTE;
+    const char *s=w32_dialog_text(0x480u);
+    if(!s||!w32_find_notify(s,w32_dialog_find_options(),event))return "invalid active FINDREPLACEA";
+    if(event==W32_FR_DIALOGTERM){w32_dialog_close();w32_find_clear();}
+    return start_callback(c,mode,msg,0,address)?0:"cannot notify Find owner";
+}
+static const char *route_find(struct cpu *c)
+{
+    if(last_msg==WM_CLOSE)return notify_find(c,W32_FR_DIALOGTERM,0);
+    if(last_msg==WM_COMMAND&&(last_wp==1u||last_wp==2u)&&last_lp==w32_dialog_item(last_wp))
+        return notify_find(c,last_wp==1u?W32_FR_FINDNEXT:W32_FR_DIALOGTERM,0);
+    return "unsupported owned Find message";
 }
 #endif
 static const char *finish_callback(struct cpu *c)
@@ -1306,6 +1324,9 @@ static const char *finish_callback(struct cpu *c)
             if(!start_dialog_callback(c,CB_DLG_ROUTE,WM_COMMAND,((U32)EN_CHANGE<<16)|w32_dialog_control_id(frame.value),frame.value))
                 return "cannot notify dialog EDIT change";
         }
+        break;
+    case CB_FIND_OWNER_CLOSE:
+        if(!start_callback(c,CB_DESTROY,WM_DESTROY,0,0))return "cannot notify owner destruction after Find";
         break;
     case CB_DLG_ROUTE:
         c->r[0]=1;break;
@@ -1451,7 +1472,8 @@ dialog_edit_message:
                 if(a[2])return 0;
                 wire[0]=0;
                 if(a[3]&&!guest_ansi(a[3],(char *)wire,sizeof wire))return 0;
-                if(w32_dialog_set_text(w32_dialog_control_id(a[0]),(char *)wire)!=2)return 0;
+                pen=w32_dialog_set_text(w32_dialog_control_id(a[0]),(char *)wire);
+                if(pen!=2){c->r[0]=pen!=0;return 0;}
                 return start_dialog_edit_update(c,a[0])?0:"cannot notify dialog EDIT text";
             case 0x000du: /* WM_GETTEXT */
             case 0x000eu: /* WM_GETTEXTLENGTH */
@@ -1714,6 +1736,21 @@ dialog_edit_message:
         if(window_live&&visible&&!iconic&&!destroying&&!common_live&&
            !painting&&a[0]==HWND_ONE)c->r[0]=w32_window_foreground()!=0;
         return 0;
+    case API_COMMDLGERROR:
+        c->r[0]=w32_find_error();return 0;
+    case API_FINDTEXT:
+        c->r[0]=0;
+        if(!window_live||!visible||iconic||destroying||painting||common_live||w32_dialog_handle()){
+            w32_find_error_set(W32_FIND_INITIALIZATION);return 0;
+        }
+        if(!w32_find_prepare(a[0],HWND_ONE,(char *)wire,&n,&r))return 0;
+        l=regmsg_register("commdlg_FindReplace",&t);
+        if(!l){w32_find_clear();w32_find_error_set(W32_FIND_REGISTER);return 0;}
+        w32_find_set_message(l);
+        if(!w32_dialog_open_find((char *)wire,n,r)){
+            w32_find_clear();w32_find_error_set(W32_FIND_INITIALIZATION);return 0;
+        }
+        c->r[0]=w32_dialog_handle();return 0;
     case API_CREATEDIALOG:
         c->r[0]=0;
         if(!window_live||destroying||painting||common_live||w32_dialog_handle()||
@@ -2091,6 +2128,7 @@ dialog_edit_message:
         if(!dispatchable||!p||c->depth||r32(p)!=last_hwnd||r32(p+4)!=last_msg||
            r32(p+8)!=last_wp||r32(p+12)!=last_lp)return "invalid owned dialog message";
         dispatchable=0;
+        if(w32_find_address())return route_find(c);
         if(last_msg==WM_COMMAND&&(last_wp>>16)==EN_UPDATE&&w32_dialog_is_edit(last_lp))
             return start_dialog_edit_update(c,last_lp)?0:"cannot notify dialog EDIT update";
         return start_dialog_callback(c,CB_DLG_ROUTE,last_msg,last_wp,last_lp)?0:"cannot route owned dialog message";
@@ -2108,6 +2146,7 @@ dialog_edit_message:
         dispatchable=0;
 #ifdef W32_WIDE_GUI
         if(w32_dialog_handle()&&last_hwnd==w32_dialog_handle()&&!dialog_destroying){
+            if(w32_find_address())return route_find(c);
             if(last_msg==WM_COMMAND&&(last_wp>>16)==EN_UPDATE&&w32_dialog_is_edit(last_lp))
                 return start_dialog_edit_update(c,last_lp)?0:"cannot notify dialog EDIT update";
             return start_dialog_callback(c,CB_DLG_DISPATCH,last_msg,last_wp,last_lp)?0:"cannot dispatch owned dialog message";
@@ -2653,6 +2692,7 @@ dialog_edit_message:
 #ifdef W32_WIDE_GUI
         if(w32_dialog_handle()&&a[0]==w32_dialog_handle()){
             if(destroying||dialog_destroying||painting||common_live)return "invalid owned dialog destruction";
+            if(w32_find_address())return notify_find(c,W32_FR_DIALOGTERM,0);
             dialog_destroying=1;
             return start_dialog_callback(c,CB_DLG_DESTROY,WM_DESTROY,0,0)?0:"cannot notify owned dialog destruction";
         }
@@ -2666,6 +2706,7 @@ dialog_edit_message:
         destroying=1;
 #ifdef W32_WIDE_GUI
         if(w32_dialog_handle()&&!dialog_destroying){
+            if(w32_find_address())return notify_find(c,W32_FR_DIALOGTERM,1);
             dialog_destroying=1;
             if(!start_dialog_callback(c,CB_DLG_DESTROY,WM_DESTROY,0,0))return "cannot notify owned dialog destruction";
             c->frames[c->depth-1u].value=1;return 0;

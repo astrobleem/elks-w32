@@ -4,8 +4,8 @@
  * interpreter's main multiline EDIT and of all native window handles. */
 #include <stdint.h>
 #include <string.h>
-#define DEDIT_CAP 49u
-struct dlg_edit { unsigned len,caret,anchor,first; char text[DEDIT_CAP]; };
+#define DEDIT_CAP 256u
+struct dlg_edit { unsigned len,caret,anchor,first,limit; char text[DEDIT_CAP]; };
 static unsigned dedit_first(const struct dlg_edit *e)
 {return e->caret<e->anchor?e->caret:e->anchor;}
 static unsigned dedit_last(const struct dlg_edit *e)
@@ -13,9 +13,14 @@ static unsigned dedit_last(const struct dlg_edit *e)
 static int dedit_set(struct dlg_edit *e,const char *s)
 {
     unsigned i,n=(unsigned)strlen(s);
-    if(n>=DEDIT_CAP)return 0;
+    if(n>e->limit||n>=DEDIT_CAP)return 0;
     for(i=0;i<n;++i)if((unsigned char)s[i]<32u||(unsigned char)s[i]>126u)return 0;
     memcpy(e->text,s,n+1u);e->len=n;e->caret=e->anchor=e->first=0;return 1;
+}
+static int dedit_init(struct dlg_edit *e,const char *s,unsigned limit)
+{
+    if(limit>=DEDIT_CAP)return 0;
+    e->limit=limit;return dedit_set(e,s);
 }
 static int dedit_selection(struct dlg_edit *e,uint32_t start,uint32_t end)
 {
@@ -32,7 +37,7 @@ static int dedit_char(struct dlg_edit *e,unsigned ch)
     if(ch==8u){if(a==b){if(!a)return 0;--a;}n=0;}
     else if(ch>=32u&&ch<=126u)n=1;
     else return 0;
-    if(n>=DEDIT_CAP-(e->len-(b-a)))return -1;
+    if(n>e->limit-(e->len-(b-a)))return -1;
     memmove(e->text+a+n,e->text+b,e->len-b+1u);
     if(n)e->text[a]=(char)ch;
     e->len=e->len-(b-a)+n;e->caret=e->anchor=a+n;

@@ -3,9 +3,7 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
-typedef uint32_t U32;
-#include "wide-edit.h"
-#include "wide-clipboard.h"
+#include "wide-edit.c"
 int main(void)
 {
     unsigned i;char full[256];
