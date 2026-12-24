@@ -793,6 +793,9 @@ struct cpu {
     struct callback {
         U32 pc, sp, msg, value;
         unsigned mode;
+#ifdef W32_WIDE_GUI
+        unsigned pump_left;
+#endif
     } frames[MAX_CALLBACKS];
 };
 
@@ -1216,6 +1219,9 @@ static int start_owned_callback(struct cpu *c,U32 proc,U32 hwnd,unsigned mode,U3
     frame->sp = c->r[4];
     frame->mode = mode;
     frame->msg = msg;frame->value=0;
+#ifdef W32_WIDE_GUI
+    frame->pump_left=0;
+#endif
     if (!push(&c->r[4], lp) || !push(&c->r[4], wp) || !push(&c->r[4], msg) ||
         !push(&c->r[4], hwnd) || !push(&c->r[4], CALLBACK_RETURN)) return 0;
     c->pc = proc;
@@ -1229,6 +1235,18 @@ static int start_callback(struct cpu *c,unsigned mode,U32 msg,U32 wp,U32 lp)
 /* ABORTPROC is a two-argument guest stdcall procedure. The only resume
  * target is our existing interpreted sentinel; the printer is suspended
  * until the decision returns, and no native function pointer is called. */
+#define PRINT_PUMP_LIMIT 32u
+static int print_pump_ready(void)
+{
+    return window_live&&visible&&!iconic&&!destroying&&!painting&&
+           !common_live&&!modal_active&&!dialog_destroying;
+}
+static int print_pump_allowed(const struct cpu *c)
+{
+    return c->depth&&c->depth<MAX_CALLBACKS&&
+           c->frames[c->depth-1u].mode==CB_PRINT_END&&
+           c->frames[c->depth-1u].pump_left&&print_pump_ready();
+}
 static int start_print_callback(struct cpu *c,U32 proc,U32 h)
 {
     struct callback *f;
@@ -1236,6 +1254,10 @@ static int start_print_callback(struct cpu *c,U32 proc,U32 h)
        c->r[4]<STACK_BASE+12u||c->r[4]>STACK_BASE+STACK_SIZE)return 0;
     f=&c->frames[c->depth++];
     f->pc=c->pc;f->sp=c->r[4];f->mode=CB_PRINT_END;f->msg=0;f->value=h;
+    /* Only a visible owned window without an outstanding outer MSG can
+     * opt into the same nonblocking queue for this suspended spool call.
+     * One is the exhausted marker; zero means no pump was admitted. */
+    f->pump_left=!dispatchable&&!quitting&&print_pump_ready()?PRINT_PUMP_LIMIT+1u:0;
     if(!push(&c->r[4],0)||!push(&c->r[4],h)||
        !push(&c->r[4],CALLBACK_RETURN))return 0;
     w32_print_suspend(1);
@@ -1327,6 +1349,9 @@ static const char *finish_callback(struct cpu *c)
             U32 arg=frame.value;
             unsigned keep=c->r[0]!=0;
             const char *error;
+            if(frame.pump_left&&dispatchable)
+                return "print AbortProc left an unconsumed message";
+            if(frame.pump_left&&(!window_live||destroying||quitting))keep=0;
             w32_print_suspend(0);
             error=w32_print_api(keep?PRINT_END:PRINT_ABORT,&arg,&c->r[0]);
             if(!keep)c->r[0]=0xfffffffeuL; /* SP_APPABORT: output was not committed */
@@ -1428,7 +1453,7 @@ static const char *win_api(struct cpu *c, unsigned api, U32 *a)
     GUI_STORAGE;
     unsigned i,m,key,character,width,height,n,tw,th;
 #ifdef W32_WIDE_GUI
-    unsigned mods=0,target=HWND_ONE,posted=0,peek=0;
+    unsigned mods=0,target=HWND_ONE,posted=0,peek=0,print_poll;
     struct post_item item;
     struct w32_geometry g,child_geometry;
     struct w32_menu_item *mi;
@@ -2125,8 +2150,19 @@ dialog_edit_message:
         /* fall through: one unfiltered message, same dispatch ownership */
 #endif
     case API_GETMESSAGE:
+#ifdef W32_WIDE_GUI
+        print_poll=peek&&c->depth&&print_pump_allowed(c);
+        if(a[1]||a[2]||a[3])return "only unfiltered message removal supported";
+        if(dispatchable)return "guest message awaiting dispatch";
+        if(c->depth&&!print_poll)
+            return peek?"nested PeekMessageA outside owned print AbortProc":"nested blocking GetMessageA unsupported";
+        if(print_poll&&c->frames[c->depth-1u].pump_left==1u)
+            return "print AbortProc message limit exceeded";
+        if(print_poll&&quitting)return "print AbortProc cannot remove WM_QUIT";
+#else
         if (a[1] || a[2] || a[3] || c->depth || dispatchable)
             return "only unfiltered main-thread GetMessageA supported";
+#endif
         p = GUI_OUT(a[0],28); /* classic MSG uses the first 28 bytes */
         if (!p) return "invalid MSG buffer";
         if (quitting) {
@@ -2203,15 +2239,18 @@ dialog_edit_message:
 #endif
         w32(p+4,last_msg); w32(p+8,last_wp); w32(p+12,last_lp);GUI_COMMIT(a[0],28);
         dispatchable=1;
+#ifdef W32_WIDE_GUI
+        if(print_poll)--c->frames[c->depth-1u].pump_left;
+#endif
         c->r[0] = 1;
         return 0;
     case API_TRANSLATE:
         p=GUI_IN(a[0],28);
-        if(!window_live||!dispatchable||!p||c->depth||
+        if(!window_live||!dispatchable||!p||
 #ifdef W32_WIDE_GUI
-           r32(p)!=last_hwnd||
+           (c->depth&&!print_pump_allowed(c))||r32(p)!=last_hwnd||
 #else
-           r32(p)!=HWND_ONE||
+           c->depth||r32(p)!=HWND_ONE||
 #endif
            r32(p+4)!=last_msg||r32(p+8)!=last_wp||r32(p+12)!=last_lp)
             return "unsupported TranslateMessage";
@@ -2249,8 +2288,9 @@ dialog_edit_message:
         c->r[0]=0;
         if(!w32_dialog_handle()||dialog_destroying||a[0]!=w32_dialog_handle()||last_hwnd!=a[0])return 0;
         p=GUI_IN(a[1],28);
-        if(!dispatchable||!p||c->depth||r32(p)!=last_hwnd||r32(p+4)!=last_msg||
-           r32(p+8)!=last_wp||r32(p+12)!=last_lp)return "invalid owned dialog message";
+        if(!dispatchable||!p||(c->depth&&!print_pump_allowed(c))||
+           r32(p)!=last_hwnd||r32(p+4)!=last_msg||r32(p+8)!=last_wp||
+           r32(p+12)!=last_lp)return "invalid owned dialog message";
         dispatchable=0;
         if(w32_find_address())return route_find(c);
         if(last_msg==WM_COMMAND&&(last_wp>>16)==EN_UPDATE&&w32_dialog_is_edit(last_lp))
@@ -2259,11 +2299,11 @@ dialog_edit_message:
 #endif
     case API_DISPATCH:
         p = GUI_IN(a[0],28);
-        if (!window_live || !dispatchable || !p || c->depth ||
+        if (!window_live || !dispatchable || !p ||
 #ifdef W32_WIDE_GUI
-            r32(p)!=last_hwnd ||
+            (c->depth&&!print_pump_allowed(c))||r32(p)!=last_hwnd ||
 #else
-            r32(p)!=HWND_ONE ||
+            c->depth||r32(p)!=HWND_ONE ||
 #endif
             r32(p+4)!=last_msg || r32(p+8)!=last_wp || r32(p+12)!=last_lp)
             return "unsupported DispatchMessageA";
@@ -3164,7 +3204,7 @@ static const char *run_pe(U32 *result)
                 if (error) return error;
                 if (api==API_GETMESSAGE) burst=0;
 #ifdef W32_WIDE_GUI
-                if(api==API_PEEKMESSAGE&&c.r[0])burst=0;
+                if(api==API_PEEKMESSAGE&&c.r[0]&&!c.depth)burst=0;
 #endif
 #endif
             } else return "unsupported FF operand";
