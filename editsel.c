@@ -52,7 +52,7 @@ static LRESULT WINAPI proc(HWND w,UINT m,WPARAM wp,LPARAM lp)
 #elif defined(BAD_SEL_BOUNDARY)
         msg(EM_SETSEL,6,7);ExitProcess(99);
 #elif defined(BAD_SEL_UNDO)
-        msg(EM_REPLACESEL,1,(LPARAM)"X");ExitProcess(99);
+        msg(0x00c7u,1,0);ExitProcess(99);
 #endif
         return 0;
     }

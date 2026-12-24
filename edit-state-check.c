@@ -61,6 +61,25 @@ int main(void)
            !edit.modified&&clipboard.len==8&&!strcmp(clipboard.text,"lpha\r\nBe"));
     assert(edit_set_selection(0,255)&&edit_clipboard(CLIP_COPY)==0&&clipboard.len==255&&clipboard.text[255]==0);
     assert(edit_replace("")&&edit_clipboard(CLIP_PASTE)==1&&edit.len==255&&!strcmp(edit.text,full));
-    puts("Owned EDIT line indices, CRLF, bounded selection/replacement, capacity, modified state, and process-only clipboard passed");
+    /* One inverse operation, CRLF restoration, redo and no stale record. */
+    assert(edit_replace("Alpha\r\nBeta")&&!edit_can_undo()&&!edit_undo());
+    assert(edit_set_selection(9,1)&&edit_clipboard(CLIP_CUT)==1&&edit_can_undo()&&!strcmp(edit.text,"Ata"));
+    assert(edit_undo()&&!strcmp(edit.text,"Alpha\r\nBeta")&&edit.anchor==1&&edit.caret==9&&edit.modified);
+    assert(edit_undo()&&!strcmp(edit.text,"Ata")&&edit.anchor==1&&edit.caret==1);
+    assert(!strcmp(clipboard.text,"lpha\r\nBe")&&clipboard.len==8);
+    assert(edit_splice_mode("Q\r\nR",4,1)==1&&!strcmp(edit.text,"AQ\r\nRta")&&edit_can_undo());
+    assert(edit_navigation(0x25,0)&&edit_undo()&&!strcmp(edit.text,"Ata")&&edit.caret==1);
+    assert(edit_undo()&&!strcmp(edit.text,"AQ\r\nRta")&&edit.anchor==1&&edit.caret==5);
+    edit_undo_clear();assert(!edit_can_undo()&&!edit_undo());
+    assert(edit_char('x')==1&&!strcmp(edit.text,"Axta")&&edit_undo());
+    assert(!strcmp(edit.text,"AQ\r\nRta")&&edit.anchor==1&&edit.caret==5);
+    assert(edit_splice_mode("Z",1,0)==1&&!strcmp(edit.text,"AZta")&&!edit_can_undo()&&!edit_undo());
+    assert(edit_replace("A\r\nB")&&edit_set_selection(3,3)&&edit_char(8)==1&&!strcmp(edit.text,"AB"));
+    assert(edit_undo()&&!strcmp(edit.text,"A\r\nB")&&edit.anchor==1&&edit.caret==3);
+    assert(edit_undo()&&!strcmp(edit.text,"AB")&&edit.anchor==1&&edit.caret==1);
+    assert(edit_replace(full)&&edit_set_selection(255,255)&&edit_char(8)==1&&edit_can_undo());
+    assert(edit_splice("XY",2)==-1&&edit_splice("",0)==0&&edit_can_undo()&&edit_undo()&&!strcmp(edit.text,full));
+    assert(edit_replace("")&&!edit_can_undo());
+    puts("Owned EDIT line indices, CRLF, bounded selection/replacement, capacity, modified state, process-only clipboard, and one reversible edit passed");
     return 0;
 }

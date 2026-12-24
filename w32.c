@@ -1203,7 +1203,7 @@ static void close_window(void)
 #ifdef W32_WIDE_GUI
     last_mods=pending_char_message=last_hwnd=pending_char_hwnd=pending_char_mods=0;
     posts.head=posts.count=posted_before_char=0;
-    class_menu.count=0;edit_live=edit_ever=0;
+    class_menu.count=0;edit_live=edit_ever=0;edit_undo_clear();
     parent_user_data=edit_user_data=0;
 #endif
     painting = 0; timer_period=0;common_live=display_dc_live=0;
@@ -1272,15 +1272,16 @@ static const char *finish_callback(struct cpu *c)
         c->r[0]=1;break;
     case CB_EDIT_UPDATE:
         if(painting)return "edit notification returned before EndPaint";
-        if(!edit_live||!window_live){c->r[0]=0;break;}
+        if(!edit_live||!window_live){c->r[0]=frame.value;break;}
         w32_edit_redraw();
         if(!start_callback(c,CB_EDIT_CHANGE,WM_COMMAND,((U32)EN_CHANGE<<16)|edit.id,EDIT_HWND))
             return "cannot notify edit change";
+        c->frames[c->depth-1u].value=frame.value;
         break;
     case CB_EDIT_CHANGE:
     case CB_EDIT_LIMIT:
         if(painting)return "edit notification returned before EndPaint";
-        c->r[0]=0;break;
+        c->r[0]=frame.value;break;
 #endif
     case CB_DISPATCH:
         if (painting) return "window procedure returned before EndPaint";
@@ -1533,17 +1534,29 @@ static const char *win_api(struct cpu *c, unsigned api, U32 *a)
         case 0x00b1u: /* EM_SETSEL */
             if(!edit_set_selection(a[2],a[3]))return "unsupported EDIT selection boundary";
             w32_edit_redraw();return 0;
-        case 0x00c2u: /* EM_REPLACESEL, non-undoable subset */
-            if(a[2])return "undoable EDIT replacement unsupported";
+        case 0x00c2u: /* EM_REPLACESEL, optionally undoable */
             if(!a[3]||!guest_ansi(a[3],(char *)wire,sizeof wire))
                 return "invalid EDIT replacement text";
             n=(unsigned)strlen((char *)wire);
             if(!edit_valid_text((char *)wire,n))return "unsupported EDIT replacement text";
-            pen=edit_splice((char *)wire,n);
+            pen=edit_splice_mode((char *)wire,n,a[2]!=0);
             if(!pen)return 0;
             n=pen>0?EN_UPDATE:EN_MAXTEXT;
             return start_callback(c,pen>0?CB_EDIT_UPDATE:CB_EDIT_LIMIT,
                 WM_COMMAND,((U32)n<<16)|edit.id,EDIT_HWND)?0:"cannot notify edit owner";
+        case 0x00c6u: /* EM_CANUNDO */
+            if(a[2]||a[3])return "unsupported EDIT undo message parameters";
+            c->r[0]=edit_can_undo();return 0;
+        case 0x00cdu: /* EM_EMPTYUNDOBUFFER */
+            if(a[2]||a[3])return "unsupported EDIT undo message parameters";
+            edit_undo_clear();return 0;
+        case 0x00c7u: /* EM_UNDO */
+        case 0x0304u: /* WM_UNDO */
+            if(a[2]||a[3])return "unsupported EDIT undo message parameters";
+            if(!edit_undo())return 0;
+            if(!start_callback(c,CB_EDIT_UPDATE,WM_COMMAND,((U32)EN_UPDATE<<16)|edit.id,EDIT_HWND))
+                return "cannot notify edit undo";
+            c->frames[c->depth-1u].value=1;return 0;
         case CLIP_CUT:
         case CLIP_COPY:
         case CLIP_PASTE:
@@ -2464,7 +2477,7 @@ static const char *win_api(struct cpu *c, unsigned api, U32 *a)
 #ifdef W32_WIDE_GUI
         if(edit_live&&a[0]==EDIT_HWND) {
             if(destroying||painting||common_live)return "invalid DestroyWindow for EDIT";
-            w32_edit_close();edit_user_data=0;edit_live=0;c->r[0]=1;return 0;
+            w32_edit_close();edit_user_data=0;edit_live=0;edit_undo_clear();c->r[0]=1;return 0;
         }
 #endif
         if (!window_live || a[0]!=HWND_ONE || destroying || painting || common_live)

@@ -3,6 +3,14 @@
 #include "edit-nx.h"
 static struct w32_edit edit;
 static unsigned edit_live,edit_ever;
+/* One reversible edit operation, not a multi-operation history. The removed
+ * text and inserted byte count describe the inverse splice. */
+static struct edit_undo_record {
+    unsigned valid,first,removed,inserted;
+    char text[EDIT_CAP];
+} edit_undo_record;
+static void edit_undo_clear(void){edit_undo_record.valid=0;}
+static int edit_can_undo(void){return edit_undo_record.valid!=0;}
 #define EDIT_STYLE 0x508010c4uL
 #define EN_UPDATE 0x0400u
 #define EN_CHANGE 0x0300u
@@ -43,20 +51,43 @@ static int edit_replace(const char *s)
 {
     unsigned n=(unsigned)strlen(s);
     if(!edit_valid_text(s,n))return 0;
-    memcpy(edit.text,s,n+1u);edit.len=n;edit.anchor=edit.caret=0;edit.modified=0;
+    memcpy(edit.text,s,n+1u);edit.len=n;edit.anchor=edit.caret=0;edit.modified=0;edit_undo_clear();
     return 1;
 }
 /* Return 1 changed, 0 no-op, -1 capacity. Input was already validated and
  * must not point into edit.text. Selection endpoints are logical boundaries. */
-static int edit_splice(const char *s,unsigned n)
+static int edit_splice_range(const char *s,unsigned n,unsigned first,unsigned last,int remember)
 {
-    unsigned first=edit_sel_start(),last=edit_sel_end(),kept=edit.len-(last-first);
+    unsigned removed=last-first,kept=edit.len-removed;
     if(n>EDIT_CAP-1u-kept)return -1;
     if(!n&&first==last)return 0;
+    if(remember){
+        edit_undo_record.first=first;edit_undo_record.removed=removed;edit_undo_record.inserted=n;
+        if(removed)memcpy(edit_undo_record.text,edit.text+first,removed);
+        edit_undo_record.valid=1;
+    }else edit_undo_clear();
     memmove(edit.text+first+n,edit.text+last,edit.len-last+1u);
     if(n)memcpy(edit.text+first,s,n);
     edit.len=kept+n;edit.anchor=edit.caret=first+n;edit.modified=1;
     return 1;
+}
+static int edit_splice_mode(const char *s,unsigned n,int remember)
+{
+    return edit_splice_range(s,n,edit_sel_start(),edit_sel_end(),remember);
+}
+static int edit_splice(const char *s,unsigned n){return edit_splice_mode(s,n,1);}
+/* Undo selects the restored text (or leaves a caret at the removed insert).
+ * The inverse splice becomes the next single undo record, enabling redo. */
+static int edit_undo(void)
+{
+    unsigned first,n,last;
+    char restored[EDIT_CAP];
+    if(!edit_can_undo())return 0;
+    first=edit_undo_record.first;n=edit_undo_record.removed;
+    last=first+edit_undo_record.inserted;
+    if(n)memcpy(restored,edit_undo_record.text,n);
+    if(edit_splice_range(restored,n,first,last,1)!=1)return 0;
+    edit.anchor=first;return 1;
 }
 /* Return 1 changed, 0 ordinary ignored/boundary, -1 limit reached. */
 static int edit_char(unsigned ch)
@@ -65,7 +96,7 @@ static int edit_char(unsigned ch)
     if(ch==8u) {
         if(edit.anchor==i) {
             if(!i)return 0;
-            edit.anchor=i-(edit.text[i-1u]==10?2u:1u);
+            return edit_splice_range("",0,i-(edit.text[i-1u]==10?2u:1u),i,1);
         }
         return edit_splice("",0);
     }
