@@ -20,6 +20,8 @@ typedef uint32_t U32;
 #include <malloc.h>
 #ifdef W32_NANOX
 #define W32_WIDE_GUI 1
+#include <sys/time.h>
+#include <stdlib.h>
 #endif
 #define MAX_FILE 524288uL
 #define STORE_SIZE 524288uL
@@ -75,7 +77,7 @@ enum { API_EXIT, API_MESSAGE, API_MODULE, API_REGISTER, API_CREATE,
        API_DLGSETTEXT, API_DLGGETTEXT, API_DLGSENDMESSAGE,
        API_OLDTEXTSIZE, API_TEXTCHARSET,
        API_POSTMESSAGE, API_PEEKMESSAGE,
-       API_SCREENTOCLIENT, API_CHILDFROMPOINT, API_LASTPOPUP, API_MOVEWINDOW, API_ENABLEWINDOW, API_TABTEXT, API_GETWINDOWLONG, API_SETWINDOWLONG, API_SETLASTERROR,
+       API_SCREENTOCLIENT, API_CHILDFROMPOINT, API_LASTPOPUP, API_MOVEWINDOW, API_ENABLEWINDOW, API_TABTEXT, API_GETWINDOWLONG, API_SETWINDOWLONG, API_SETLASTERROR, API_LOCALTIME,
 #endif
        API_CHARNEXT, API_CHARPREV, API_STRCPYN, API_STRCMPI, API_STRCAT,
        API_FILETITLE, API_DATEFORMAT, API_TIMEFORMAT, API_LOCALEINFO,
@@ -182,7 +184,8 @@ static struct api { const char *dll; const char *name; unsigned argc; U32 iat; }
     {"USER32.DLL","TabbedTextOutA",8,0},
     {"USER32.DLL","GetWindowLongA",2,0},
     {"USER32.DLL","SetWindowLongA",3,0},
-    {"KERNEL32.DLL","SetLastError",1,0}
+    {"KERNEL32.DLL","SetLastError",1,0},
+    {"KERNEL32.DLL","GetLocalTime",1,0}
 #endif
     ,{"USER32.DLL","CharNextA",1,0},
     {"USER32.DLL","CharPrevA",2,0},
@@ -824,6 +827,44 @@ static const char *locale_api(U32 *a,U32 *result)
        !ascii_write(a[2],out,required))return "invalid locale information destination";
     *result=required;return 0;
 }
+#ifdef W32_WIDE_GUI
+#include "clock-local.h"
+/* Real ordinary ELKS clock read; no host-side implementation, setters,
+   timezone database, DST inference or guest-defined native address. */
+static const char *local_clock_api(U32 address,U32 *result)
+{
+    struct timeval now;
+    struct tm *local;
+    time_t second;
+    struct date_fields f;
+    unsigned words[8],i;
+    U8 wire[16];
+    int west;
+    *result=0; /* GetLocalTime has no return value. */
+    if(!ascii_span(address,sizeof wire,P_WRITE))return "invalid GetLocalTime SYSTEMTIME destination";
+    if(!fixed_clock_zone(getenv("TZ"),&west))return "unsupported ELKS clock timezone";
+    /* Bounded to the signed 32-bit ELKS timeval second range. The libc
+       time_t is unsigned but this avoids its post-2038 signed products. */
+    if(gettimeofday(&now,0)<0||now.tv_sec<0||now.tv_usec<0||now.tv_usec>=1000000L)
+        return "ELKS clock unavailable or out of range";
+    second=(time_t)now.tv_sec;
+    local=localtime(&second);
+    if(!local||timezone!=(long)west*3600L||local->tm_year<69||local->tm_year>138||
+       local->tm_mon<0||local->tm_mon>11||local->tm_wday<0||local->tm_wday>6)
+        return "unsupported ELKS local clock result";
+    f.year=(unsigned)(local->tm_year+1900);f.month=(unsigned)(local->tm_mon+1);
+    f.day=(unsigned)local->tm_mday;f.hour=(unsigned)local->tm_hour;
+    f.minute=(unsigned)local->tm_min;f.second=(unsigned)local->tm_sec;
+    f.millis=(unsigned)(now.tv_usec/1000L);
+    if(!date_validate(&f)||!time_validate(&f)||f.weekday!=(unsigned)local->tm_wday)
+        return "invalid ELKS local clock fields";
+    words[0]=f.year;words[1]=f.month;words[2]=f.weekday;words[3]=f.day;
+    words[4]=f.hour;words[5]=f.minute;words[6]=f.second;words[7]=f.millis;
+    for(i=0;i<8u;++i){wire[2u*i]=(U8)words[i];wire[2u*i+1u]=(U8)(words[i]>>8);}
+    if(!ascii_write(address,wire,sizeof wire))return "invalid GetLocalTime SYSTEMTIME destination";
+    return 0;
+}
+#endif
 static const char *string_api(unsigned api,U32 *a,U32 *result)
 {
     char left[121],right[121];
@@ -1535,6 +1576,8 @@ static const char *win_api(struct cpu *c, unsigned api, U32 *a)
     case API_LASTERROR:
         /* One interpreted thread, not the native process's error state. */
         c->r[0]=local_last_error;return 0;
+    case API_LOCALTIME:
+        return local_clock_api(a[0],&c->r[0]);
     case API_SETLASTERROR:
         local_last_error=a[0];c->r[0]=0;return 0;
     case API_GETWINDOWLONG:

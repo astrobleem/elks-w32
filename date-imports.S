@@ -1,5 +1,10 @@
 /* Original date/time-formatting witness imports. */
 .text
+#ifdef WITH_CLOCK
+.globl GetLocalTime
+GetLocalTime:
+    jmp *iat_GetLocalTime
+#endif
 .globl ExitProcess
 ExitProcess:
     jmp *iat_ExitProcess
@@ -30,6 +35,9 @@ ilt_KERNEL32:
     .long api_lstrcmpA-0x400000
     .long api_GetDateFormatA-0x400000
     .long api_GetTimeFormatA-0x400000
+#ifdef WITH_CLOCK
+    .long api_GetLocalTime-0x400000
+#endif
 #ifdef WITH_LOCALE
     .long api_GetLocaleInfoA-0x400000
 #endif
@@ -43,6 +51,9 @@ iat_ExitProcess: .long api_ExitProcess-0x400000
 iat_lstrcmpA: .long api_lstrcmpA-0x400000
 iat_GetDateFormatA: .long api_GetDateFormatA-0x400000
 iat_GetTimeFormatA: .long api_GetTimeFormatA-0x400000
+#ifdef WITH_CLOCK
+iat_GetLocalTime: .long api_GetLocalTime-0x400000
+#endif
 #ifdef WITH_LOCALE
 iat_GetLocaleInfoA: .long api_GetLocaleInfoA-0x400000
 #endif
@@ -59,6 +70,10 @@ api_GetDateFormatA: .word 0
     .asciz "GetDateFormatA"
 api_GetTimeFormatA: .word 0
     .asciz "GetTimeFormatA"
+#ifdef WITH_CLOCK
+api_GetLocalTime: .word 0
+    .asciz "GetLocalTime"
+#endif
 #ifdef WITH_LOCALE
 api_GetLocaleInfoA: .word 0
     .asciz "GetLocaleInfoA"
