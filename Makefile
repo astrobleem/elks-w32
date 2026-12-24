@@ -4,8 +4,8 @@ CFLAGS ?= -Os -Wall -Wextra -Werror
 I386 = -m32 -march=i386 -Os -ffreestanding -fno-pic -fno-pie -fno-ident -fno-omit-frame-pointer -fno-asynchronous-unwind-tables -fno-stack-protector -mpreferred-stack-boundary=2
 PEFLAGS = --image-base 0x400000 --section-alignment 4096 --file-alignment 512 --disable-dynamicbase --disable-reloc-section --no-insert-timestamp --strip-all -e entry
 all: w32 arith.exe msgbox.exe window.exe rally.exe blit.exe geom.exe text.exe poly.exe rop.exe dc.exe events.exe mono.exe state.exe close.exe
-w32: w32.c $(wildcard *.h)
-	$(CC) $(CFLAGS) -o $@ $<
+w32: w32.c text-api.c $(wildcard *.h)
+	$(CC) $(CFLAGS) -o $@ w32.c text-api.c
 arith.o: arith.c
 	$(CC) $(I386) -c -o $@ $<
 imports.o: imports.S
@@ -112,8 +112,8 @@ close-imports.o: close-imports.S
 close.exe: close.o close-imports.o
 	$(LD) -mi386pe $(PEFLAGS) --subsystem windows -o $@ $^
 # Deliberately host-only wide mapping experiment; native w32 is unchanged.
-w32wide: w32.c $(wildcard *.h)
-	$(CC) $(CFLAGS) -DW32_HOST_WIDE -o $@ $<
+w32wide: w32.c text-api.c $(wildcard *.h)
+	$(CC) $(CFLAGS) -DW32_HOST_WIDE -o $@ w32.c text-api.c
 wide.o: wide.c
 	$(CC) $(I386) -c -o $@ $<
 widebss.o: wide.c
@@ -131,7 +131,7 @@ wide-check: w32 w32wide w32wide-alloc wide.exe widebss.exe arith.exe arith2.exe 
 .PHONY: wide-check
 # Explicit application allocation accounting for environments where native
 # LeakSanitizer tracing cannot run.
-w32wide-alloc: w32.c wide-alloc-check.c
+w32wide-alloc: w32.c text-api.c wide-alloc-check.c
 	$(CC) $(CFLAGS) -DW32_HOST_WIDE -Wl,--wrap=calloc -Wl,--wrap=free -o $@ $^
 wide-bounds.o: wide-bounds.S
 	$(CC) -m32 -c -o $@ $<

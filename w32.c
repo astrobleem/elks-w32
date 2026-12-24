@@ -638,18 +638,23 @@ static int guest_ansi(U32 addr,char *out,unsigned cap)
     }
     return 0;
 }
-/* Bounded ASCII-only subset: no system code-page, locale collation or
- * native pointers. Prove every complete guest span before copying. */
-#define ASCII_CAP 256u
-static int ascii_span(U32 addr,unsigned n,U32 flags)
+/* Checked copy boundary for the bounded text/clock/legacy file APIs.
+ * Only the interpreter translates virtual addresses. */
+#include "text-api.h"
+typedef char text_api_order[(API_CHARNEXT+W32_TEXT_CHARPREV==API_CHARPREV&&
+    API_CHARNEXT+W32_TEXT_STRCPYN==API_STRCPYN&&API_CHARNEXT+W32_TEXT_STRCMPI==API_STRCMPI&&
+    API_CHARNEXT+W32_TEXT_STRCAT==API_STRCAT&&API_CHARNEXT+W32_TEXT_FILETITLE==API_FILETITLE&&
+    API_CHARNEXT+W32_TEXT_DATEFORMAT==API_DATEFORMAT&&API_CHARNEXT+W32_TEXT_TIMEFORMAT==API_TIMEFORMAT&&
+    API_CHARNEXT+W32_TEXT_LOCALEINFO==API_LOCALEINFO)?1:-1];
+int w32_guest_span(U32 addr,unsigned n,int writable)
 {
 #ifdef W32_WIDE_GUI
-    return wide_guest_contains(addr,n,flags);
+    return wide_guest_contains(addr,n,writable?P_WRITE:P_READ);
 #else
-    return guest_bytes(addr,n,flags)!=0;
+    return guest_bytes(addr,n,writable?P_WRITE:P_READ)!=0;
 #endif
 }
-static int ascii_read(U32 addr,U8 *out,unsigned n)
+int w32_guest_read(U32 addr,U8 *out,unsigned n)
 {
 #ifdef W32_WIDE_GUI
     return wide_guest_read(addr,out,n);
@@ -659,225 +664,16 @@ static int ascii_read(U32 addr,U8 *out,unsigned n)
     memcpy(out,p,n);return 1;
 #endif
 }
-static int ascii_write(U32 addr,U8 *buf,unsigned n)
+int w32_guest_write(U32 addr,U8 *buf,unsigned n)
 {
-    if(!ascii_span(addr,n,P_WRITE))return 0;
+    if(!w32_guest_span(addr,n,1))return 0;
 #ifdef W32_WIDE_GUI
     return wide_guest_write(addr,buf,n);
 #else
     memcpy(guest_bytes(addr,n,P_WRITE),buf,n);return 1;
 #endif
 }
-/* Read at most limit bytes within a single validated guest region. A bounded
- * copy may stop at its prefix limit; full string callers require a NUL. */
-static int ascii_scan(U32 addr,U8 *buf,unsigned limit,unsigned *len,unsigned *terminated)
-{
-    unsigned i;
-    if(!limit||limit>ASCII_CAP)return 0;
-    *terminated=0;
-    for(i=0;i<limit;++i) {
-        if(!ascii_span(addr,i+1u,P_READ)||!ascii_read(addr+i,buf+i,1)||buf[i]>127u)return 0;
-        if(!buf[i]){*terminated=1;*len=i;return 1;}
-    }
-    *len=limit;return 1;
-}
-static int ascii_full(U32 addr,U8 *buf,unsigned *len)
-{
-    unsigned terminated;
-    return ascii_scan(addr,buf,ASCII_CAP,len,&terminated)&&terminated;
-}
-static unsigned ascii_fold(unsigned ch)
-{
-    return ch>='A'&&ch<='Z'?ch+('a'-'A'):ch;
-}
-static const char *ascii_api(unsigned api,U32 *a,U32 *result)
-{
-    U8 left[ASCII_CAP],right[ASCII_CAP];
-    unsigned n=0,m=0,limit,terminated,readn,i,x,y;
-    *result=0;
-    if(api==API_CHARNEXT||api==API_CHARPREV) {
-        if(!ascii_full(a[0],left,&n))return "invalid bounded ASCII navigation string";
-        if(api==API_CHARNEXT){*result=a[0]+(n?1u:0u);return 0;}
-        if(a[1]<a[0]||a[1]-a[0]>n)return "CharPrevA outside bounded string";
-        *result=a[1]==a[0]?a[0]:a[1]-1u;return 0;
-    }
-    if(api==API_STRCPYN) {
-        if(!a[2]||a[2]>ASCII_CAP)return "unsupported lstrcpynA capacity";
-        limit=(unsigned)a[2];
-        if(!ascii_scan(a[1],left,limit>1u?limit-1u:1u,&n,&terminated))
-            return "invalid lstrcpynA ASCII source";
-        readn=n+terminated;
-        if(n>=limit)n=limit-1u;
-        if(!ascii_span(a[0],limit,P_WRITE)||overlaps(a[0],limit,a[1],readn))
-            return "invalid lstrcpynA destination or overlap";
-        left[n]=0;
-        if(!ascii_write(a[0],left,n+1u))return "invalid lstrcpynA destination";
-        *result=a[0];return 0;
-    }
-    if(!ascii_full(a[0],left,&n)||!ascii_full(a[1],right,&m))
-        return "invalid bounded ASCII string";
-    if(api==API_STRCMPI) {
-        for(i=0;;++i) {
-            x=ascii_fold(left[i]);y=ascii_fold(right[i]);
-            if(x!=y){*result=x<y?0xffffffffuL:1u;return 0;}
-            if(!x)return 0;
-        }
-    }
-    if(api==API_STRCAT) {
-        if(m>ASCII_CAP-1u-n||!ascii_span(a[0],n+m+1u,P_WRITE)||
-           overlaps(a[0],n+m+1u,a[1],m+1u))return "invalid lstrcatA destination or overlap";
-        if(!ascii_write(a[0]+n,right,m+1u))return "invalid lstrcatA destination";
-        *result=a[0];return 0;
-    }
-    return "unsupported bounded ASCII API";
-}
-/* The local display-title convention always includes extensions. This only
- * examines an ASCII string; no filesystem, device/UNC paths, or shell lookup.
- * Keep the Win32 WORD capacity and signed short result semantics. */
-static const char *file_title_api(U32 *a,U32 *result)
-{
-    U8 path[ASCII_CAP];
-    unsigned n,base=0,i,c,required,capacity=(unsigned)(a[2]&0xffffuL);
-    *result=0xffffffffuL;
-    if(!ascii_full(a[0],path,&n))return "invalid bounded GetFileTitleA path";
-    if(!n)return 0;
-    if(n>=2&&path[1]==':') {
-        c=ascii_fold(path[0]);
-        if(c<'a'||c>'z')return 0;
-        base=2;
-    }
-    /* A drive-relative name and single rooted separator are permitted.
-       Doubled leading separators (UNC or device namespaces) are not. */
-    if(base+1u<n&&(path[base]=='/'||path[base]=='\\')&&
-       (path[base+1u]=='/'||path[base+1u]=='\\'))return 0;
-    for(i=base;i<n;++i) {
-        c=path[i];
-        if(c=='/'||c=='\\'){base=i+1u;continue;}
-        if(c<32u||c>126u||c=='<'||c=='>'||c==':'||c=='"'||
-           c=='|'||c=='?'||c=='*')return 0;
-    }
-    if(base==n||path[n-1u]==' '||path[n-1u]=='.')return 0;
-    required=n-base+1u;
-    if(capacity<required){*result=required;return 0;}
-    if(!ascii_span(a[1],required,P_WRITE)||overlaps(a[1],required,a[0],n+1u)||
-       !ascii_write(a[1],path+base,required))
-        return "invalid GetFileTitleA destination or overlap";
-    *result=0;
-    return 0;
-}
-#include "date-time.h"
-static const char *datetime_fail(unsigned error)
-{
-#ifdef W32_WIDE_GUI
-    local_last_error=error;
-#else
-    (void)error;
-#endif
-    return 0;
-}
-static const char *datetime_api(unsigned api,U32 *a,U32 *result)
-{
-    U8 wire[16],pattern[DATE_PATTERN_CAP],out[DATE_TEXT_CAP];
-    struct date_fields f;
-    unsigned n=0,terminated,required,flags;
-    int is_time=api==API_TIMEFORMAT;
-    *result=0;
-    /* Only explicit English (US). No inferred user/system locale or clock. */
-    if(a[0]!=0x0409u||!a[2]||a[5]>0x7fffffffuL)return datetime_fail(87);
-    if(!ascii_span(a[2],16,P_READ)||!ascii_read(a[2],wire,16))
-        return "invalid date/time SYSTEMTIME span";
-    f.weekday=0;f.year=r16(wire);f.month=r16(wire+2);f.day=r16(wire+6);
-    f.hour=r16(wire+8);f.minute=r16(wire+10);f.second=r16(wire+12);f.millis=r16(wire+14);
-    if(is_time?!time_validate(&f):!date_validate(&f))return datetime_fail(87);
-    if(a[3]) {
-        if(a[1])return datetime_fail(1004);
-        if(!ascii_scan(a[3],pattern,DATE_PATTERN_CAP,&n,&terminated))
-            return "invalid bounded date/time pattern";
-        if(!terminated)return datetime_fail(87);
-    } else {
-        /* Fixed guest convention. A default request for explicit en-US never
-           consults an external configuration. LOCALE_NOUSEROVERRIDE may
-           accompany the supported default-pattern flags. */
-        if(a[1]&~(0x80000000uL|(is_time?15uL:3uL)))return datetime_fail(1004);
-        flags=(unsigned)(a[1]&15uL);
-        if(!is_time){
-            if(flags==3u)return datetime_fail(1004);
-            strcpy((char *)pattern,flags==2u?en_us_longdate:en_us_shortdate);
-        } else if(!flags) {
-            strcpy((char *)pattern,en_us_timeformat);
-        } else {
-            pattern[0]=(flags&8u)?'H':'h';n=1;
-            if(!(flags&1u)){memcpy(pattern+n,":mm",3);n+=3;
-                if(!(flags&2u)){memcpy(pattern+n,":ss",3);n+=3;}}
-            if(!(flags&4u)){memcpy(pattern+n," tt",3);n+=3;}
-            pattern[n]=0;
-        }
-    }
-    required=date_render(is_time,&f,(char *)pattern,(char *)out);
-    if(!required)return datetime_fail(87);
-    if(!a[5]){*result=required;return 0;}
-    if(a[5]<required||!a[4])return datetime_fail(122);
-    if(!ascii_span(a[4],required,P_WRITE)||overlaps(a[4],required,a[2],16)||
-       (a[3]&&overlaps(a[4],required,a[3],n+1u))||
-       !ascii_write(a[4],out,required))return "invalid date/time destination or overlap";
-    *result=required;return 0;
-}
-/* Text-only explicit en-US date/time metadata; no host locale, numeric
-   return mode, user overrides, or other locale fields. */
-static const char *locale_api(U32 *a,U32 *result)
-{
-    U8 out[DATE_TEXT_CAP];
-    unsigned required;
-    *result=0;
-    if(a[0]!=0x0409u||a[3]>0x7fffffffuL)return datetime_fail(87);
-    if(a[1]&~0x8000ffffuL)return datetime_fail(1004);
-    required=date_locale_text((unsigned)(a[1]&0xffffuL),(char *)out);
-    if(!required)return datetime_fail(1004);
-    if(!a[3]){*result=required;return 0;}
-    if(!a[2])return datetime_fail(87);
-    if(a[3]<required)return datetime_fail(122);
-    if(!ascii_span(a[2],required,P_WRITE)||
-       !ascii_write(a[2],out,required))return "invalid locale information destination";
-    *result=required;return 0;
-}
-#ifdef W32_WIDE_GUI
-#include "clock-local.h"
-/* Real ordinary ELKS clock read; no host-side implementation, setters,
-   timezone database, DST inference or guest-defined native address. */
-static const char *local_clock_api(U32 address,U32 *result)
-{
-    struct timeval now;
-    struct tm *local;
-    time_t second;
-    struct date_fields f;
-    unsigned words[8],i;
-    U8 wire[16];
-    int west;
-    *result=0; /* GetLocalTime has no return value. */
-    if(!ascii_span(address,sizeof wire,P_WRITE))return "invalid GetLocalTime SYSTEMTIME destination";
-    if(!fixed_clock_zone(getenv("TZ"),&west))return "unsupported ELKS clock timezone";
-    /* Bounded to the signed 32-bit ELKS timeval second range. The libc
-       time_t is unsigned but this avoids its post-2038 signed products. */
-    if(gettimeofday(&now,0)<0||now.tv_sec<0||now.tv_usec<0||now.tv_usec>=1000000L)
-        return "ELKS clock unavailable or out of range";
-    second=(time_t)now.tv_sec;
-    local=localtime(&second);
-    if(!local||timezone!=(long)west*3600L||local->tm_year<69||local->tm_year>138||
-       local->tm_mon<0||local->tm_mon>11||local->tm_wday<0||local->tm_wday>6)
-        return "unsupported ELKS local clock result";
-    f.year=(unsigned)(local->tm_year+1900);f.month=(unsigned)(local->tm_mon+1);
-    f.day=(unsigned)local->tm_mday;f.hour=(unsigned)local->tm_hour;
-    f.minute=(unsigned)local->tm_min;f.second=(unsigned)local->tm_sec;
-    f.millis=(unsigned)(now.tv_usec/1000L);
-    if(!date_validate(&f)||!time_validate(&f)||f.weekday!=(unsigned)local->tm_wday)
-        return "invalid ELKS local clock fields";
-    words[0]=f.year;words[1]=f.month;words[2]=f.weekday;words[3]=f.day;
-    words[4]=f.hour;words[5]=f.minute;words[6]=f.second;words[7]=f.millis;
-    for(i=0;i<8u;++i){wire[2u*i]=(U8)words[i];wire[2u*i+1u]=(U8)(words[i]>>8);}
-    if(!ascii_write(address,wire,sizeof wire))return "invalid GetLocalTime SYSTEMTIME destination";
-    return 0;
-}
-#endif
+int w32_guest_overlaps(U32 a,U32 na,U32 b,U32 nb){return overlaps(a,na,b,nb);}
 #ifdef W32_WIDE_GUI
 #include "file-io.h"
 typedef char file_api_order[(API_LOPEN+W32_FILE_READ==API_LREAD&&
@@ -886,13 +682,13 @@ typedef char file_api_order[(API_LOPEN+W32_FILE_READ==API_LREAD&&
     API_LOPEN+W32_FILE_FIND==API_FINDFIRST&&API_LOPEN+W32_FILE_FIND_CLOSE==API_FINDCLOSE)?1:-1];
 int w32_file_span(U32 addr,unsigned n,int writable)
 {
-    return ascii_span(addr,n,writable?P_WRITE:P_READ);
+    return w32_guest_span(addr,n,writable);
 }
-int w32_file_read(U32 addr,U8 *buf,unsigned n){return ascii_read(addr,buf,n);}
-int w32_file_write(U32 addr,U8 *buf,unsigned n){return ascii_write(addr,buf,n);}
+int w32_file_read(U32 addr,U8 *buf,unsigned n){return w32_guest_read(addr,buf,n);}
+int w32_file_write(U32 addr,U8 *buf,unsigned n){return w32_guest_write(addr,buf,n);}
 int w32_file_scan(U32 addr,U8 *buf,unsigned cap,unsigned *len,unsigned *terminated)
 {
-    return ascii_scan(addr,buf,cap,len,terminated);
+    return w32_guest_scan(addr,buf,cap,len,terminated);
 }
 #endif
 static const char *string_api(unsigned api,U32 *a,U32 *result)
@@ -1617,7 +1413,7 @@ static const char *win_api(struct cpu *c, unsigned api, U32 *a)
     case API_FINDCLOSE:
         return w32_files_api(api-API_LOPEN,a,&c->r[0],&local_last_error);
     case API_LOCALTIME:
-        return local_clock_api(a[0],&c->r[0]);
+        return w32_local_clock_api(a[0],&c->r[0]);
     case API_SETLASTERROR:
         local_last_error=a[0];c->r[0]=0;return 0;
     case API_GETWINDOWLONG:
@@ -2893,11 +2689,14 @@ static const char *run_pe(U32 *result)
                     error=message_box(data,&c.r[0]);
                 } else if (api==API_STRLEN||api==API_STRCMP||api==API_STRCPY)
                     error=string_api(api,args,&c.r[0]);
-                else if(api>=API_CHARNEXT&&api<=API_STRCAT)
-                    error=ascii_api(api,args,&c.r[0]);
-                else if(api==API_FILETITLE)error=file_title_api(args,&c.r[0]);
-                else if(api==API_DATEFORMAT||api==API_TIMEFORMAT)error=datetime_api(api,args,&c.r[0]);
-                else if(api==API_LOCALEINFO)error=locale_api(args,&c.r[0]);
+                else if(api>=API_CHARNEXT&&api<=API_LOCALEINFO)
+                    error=w32_text_api(api-API_CHARNEXT,args,&c.r[0],
+#ifdef W32_WIDE_GUI
+                                       &local_last_error
+#else
+                                       0
+#endif
+                                       );
                 else if(api==API_WSPRINTF)
                     error=format_api(args[0],args[1],lastsp+12u,&c.r[0]);
                 else error=win_api(&c,api,args);
