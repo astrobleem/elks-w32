@@ -12,7 +12,8 @@ typedef uint32_t U32;
 typedef uint8_t U8;
 #define PRINT_BASE 0x67000000uL
 static unsigned state,serial,job,opaque;
-static U32 handle;
+static U32 handle,abort_proc;
+static unsigned suspended;
 static struct w32_gdi_map mapping;
 /* This bridge is built only for ordinary little-endian ELKS x86. The
  * copy obtains exactly five validated wire DWORDs, not native addresses. */
@@ -82,7 +83,21 @@ static int strarg(U32 addr,U8 *s,unsigned cap,unsigned *n)
 }
 /* Only the current live printer returns its private ordinary map.
  * The PE's token is checked in full; it is never a native address. */
-struct w32_gdi_map *w32_print_mapping(U32 h){return handle&&h==handle?&mapping:0;}
+struct w32_gdi_map *w32_print_mapping(U32 h){return !suspended&&handle&&h==handle?&mapping:0;}
+/* Register only on the current device. A completed page is the single
+ * synchronous spool boundary; no bytes are sent while the guest runs.
+ * With the bridge suspended, even recursive printer API calls cannot
+ * alter or commit its staged page or retire the handle. */
+unsigned w32_print_set_abort(U32 h,U32 proc)
+{
+    if(!proc||!w32_print_mapping(h))return 0;
+    abort_proc=proc;return 1;
+}
+U32 w32_print_end_proc(U32 h)
+{
+    return state==4&&w32_print_mapping(h)&&w32_print_ready()?abort_proc:0;
+}
+void w32_print_suspend(unsigned active){suspended=active;}
 /* Fixed logical Courier cell metrics describe the real PostScript marks
  * already used by this device: 6-point advance, 12-point line cell,
  * 10-point baseline and 2-point descent. This is not a screen font. */
@@ -114,7 +129,7 @@ const char *w32_print_api(unsigned op,U32 *a,U32 *result)
         if(a[3]&&!valid_mode(a[3]))return 0;
         if(a[0]&&(!strarg(a[0],text,10,&n)||strcmp((char *)text,PRINT_DRIVER)))return 0;
         if(!strarg(a[1],text,8,&n)||strcmp((char *)text,PRINT_DEVICE))return 0;
-        handle=PRINT_BASE+ ++serial;state=1;opaque=2;w32_map_reset(&mapping);*result=handle;return 0;
+        handle=PRINT_BASE+ ++serial;abort_proc=0;state=1;opaque=2;w32_map_reset(&mapping);*result=handle;return 0;
     }
     if(!w32_print_mapping(a[0]))return 0;
     /* Only margin/coordinate queries use anisotropic mapping. The
@@ -125,7 +140,7 @@ const char *w32_print_api(unsigned op,U32 *a,U32 *result)
     switch(op){
     case PRINT_DELETE:
         if(state!=1)return 0;
-        handle=0;state=0;break;
+        handle=abort_proc=0;state=0;break;
     case PRINT_START:
         if(state!=1||job==65535u||!w32_print_ready())return 0;
         if(!w32_file_read(a[1],(U8 *)doc,sizeof doc))return "invalid StartDocA DOCINFO";

@@ -79,7 +79,7 @@ enum { API_EXIT, API_MESSAGE, API_MODULE, API_REGISTER, API_CREATE,
        API_DLGSETTEXT, API_DLGGETTEXT, API_DLGSENDMESSAGE,
        API_OLDTEXTSIZE, API_TEXTCHARSET,
        API_POSTMESSAGE, API_PEEKMESSAGE,
-       API_SCREENTOCLIENT, API_CHILDFROMPOINT, API_LASTPOPUP, API_MOVEWINDOW, API_ENABLEWINDOW, API_TABTEXT, API_GETWINDOWLONG, API_SETWINDOWLONG, API_SETLASTERROR, API_LOCALTIME, API_LOPEN, API_LREAD, API_LCLOSE, API_LLSEEK, API_LCREAT, API_LWRITE, API_FINDFIRST, API_FINDCLOSE, API_FOREGROUND, API_LOADICON, API_CREATEFONT, API_OPENCLIP, API_CLOSECLIP, API_CLIPFORMAT, API_REGMSG, API_GETSYSMENU, API_GETPROFILE, API_CREATEDIALOG, API_ISDIALOG, API_FINDTEXT, API_COMMDLGERROR, API_OPENFILEDIALOG, API_SAVEFILEDIALOG, API_SHELLABOUT, API_DIALOGBOX, API_ENDDIALOG, API_GETDLGITEM, API_CREATEFILE, API_SETMAPMODE, API_SETWINDOWEXT, API_SETVIEWPORTEXT, API_LPTODP, API_GETCURSORPOS, API_MESSAGEBEEP, API_DRAGACCEPT, API_DRAGQUERY, API_DRAGFINISH, API_PRINTCREATE, API_PRINTSTART, API_PRINTPAGE, API_PRINTPAGEEND, API_PRINTEND, API_PRINTABORT, API_PAGESETUP,
+       API_SCREENTOCLIENT, API_CHILDFROMPOINT, API_LASTPOPUP, API_MOVEWINDOW, API_ENABLEWINDOW, API_TABTEXT, API_GETWINDOWLONG, API_SETWINDOWLONG, API_SETLASTERROR, API_LOCALTIME, API_LOPEN, API_LREAD, API_LCLOSE, API_LLSEEK, API_LCREAT, API_LWRITE, API_FINDFIRST, API_FINDCLOSE, API_FOREGROUND, API_LOADICON, API_CREATEFONT, API_OPENCLIP, API_CLOSECLIP, API_CLIPFORMAT, API_REGMSG, API_GETSYSMENU, API_GETPROFILE, API_CREATEDIALOG, API_ISDIALOG, API_FINDTEXT, API_COMMDLGERROR, API_OPENFILEDIALOG, API_SAVEFILEDIALOG, API_SHELLABOUT, API_DIALOGBOX, API_ENDDIALOG, API_GETDLGITEM, API_CREATEFILE, API_SETMAPMODE, API_SETWINDOWEXT, API_SETVIEWPORTEXT, API_LPTODP, API_GETCURSORPOS, API_MESSAGEBEEP, API_DRAGACCEPT, API_DRAGQUERY, API_DRAGFINISH, API_PRINTCREATE, API_PRINTSTART, API_PRINTPAGE, API_PRINTPAGEEND, API_PRINTEND, API_PRINTABORT, API_PAGESETUP, API_SETABORTPROC,
 #endif
        API_CHARNEXT, API_CHARPREV, API_STRCPYN, API_STRCMPI, API_STRCAT,
        API_FILETITLE, API_DATEFORMAT, API_TIMEFORMAT, API_LOCALEINFO,
@@ -233,7 +233,8 @@ static struct api { const char *dll; const char *name; unsigned argc; U32 iat; }
     {"GDI32.DLL","EndPage",1,0},
     {"GDI32.DLL","EndDoc",1,0},
     {"GDI32.DLL","AbortDoc",1,0},
-    {"COMDLG32.DLL","PageSetupDlgA",1,0}
+    {"COMDLG32.DLL","PageSetupDlgA",1,0},
+    {"GDI32.DLL","SetAbortProc",2,0}
 #endif
     ,{"USER32.DLL","CharNextA",1,0},
     {"USER32.DLL","CharPrevA",2,0},
@@ -1200,7 +1201,7 @@ static void close_window(void)
 }
 enum continuation { CB_DISPATCH, CB_NCCREATE, CB_CREATE, CB_SIZE, CB_SHOWSIZE, CB_UPDATE, CB_DEFAULT_CLOSE, CB_DESTROY, CB_NCDESTROY
 #ifdef W32_WIDE_GUI
-    , CB_ACCEL, CB_EDIT_UPDATE, CB_EDIT_CHANGE, CB_EDIT_LIMIT, CB_DLG_INIT, CB_DLG_ROUTE, CB_DLG_DISPATCH, CB_DLG_DESTROY, CB_DLG_NCDESTROY, CB_DLG_EDIT_UPDATE, CB_FIND_OWNER_CLOSE, CB_MODAL_INIT, CB_MODAL_ROUTE, CB_MODAL_UPDATE
+    , CB_ACCEL, CB_EDIT_UPDATE, CB_EDIT_CHANGE, CB_EDIT_LIMIT, CB_DLG_INIT, CB_DLG_ROUTE, CB_DLG_DISPATCH, CB_DLG_DESTROY, CB_DLG_NCDESTROY, CB_DLG_EDIT_UPDATE, CB_FIND_OWNER_CLOSE, CB_MODAL_INIT, CB_MODAL_ROUTE, CB_MODAL_UPDATE, CB_PRINT_END
 #endif
 };
 
@@ -1224,6 +1225,21 @@ static int start_callback(struct cpu *c,unsigned mode,U32 msg,U32 wp,U32 lp)
     return start_owned_callback(c,window_proc,HWND_ONE,mode,msg,wp,lp);
 }
 #ifdef W32_WIDE_GUI
+/* ABORTPROC is a two-argument guest stdcall procedure. The only resume
+ * target is our existing interpreted sentinel; the printer is suspended
+ * until the decision returns, and no native function pointer is called. */
+static int start_print_callback(struct cpu *c,U32 proc,U32 h)
+{
+    struct callback *f;
+    if(c->depth==MAX_CALLBACKS||proc<image||!CODE_CONTAINS(proc-image)||
+       c->r[4]<STACK_BASE+12u||c->r[4]>STACK_BASE+STACK_SIZE)return 0;
+    f=&c->frames[c->depth++];
+    f->pc=c->pc;f->sp=c->r[4];f->mode=CB_PRINT_END;f->msg=0;f->value=h;
+    if(!push(&c->r[4],0)||!push(&c->r[4],h)||
+       !push(&c->r[4],CALLBACK_RETURN))return 0;
+    w32_print_suspend(1);
+    c->pc=proc;return 1;
+}
 static int start_dialog_callback(struct cpu *c,unsigned mode,U32 msg,U32 wp,U32 lp)
 {
     unsigned h=w32_dialog_handle();
@@ -1305,6 +1321,16 @@ static const char *finish_callback(struct cpu *c)
         c->r[0] = 1;
         break;
 #ifdef W32_WIDE_GUI
+    case CB_PRINT_END:
+        {
+            U32 arg=frame.value;
+            unsigned keep=c->r[0]!=0;
+            const char *error;
+            w32_print_suspend(0);
+            error=w32_print_api(keep?PRINT_END:PRINT_ABORT,&arg,&c->r[0]);
+            if(!keep)c->r[0]=0xfffffffeuL; /* SP_APPABORT: output was not committed */
+            return error;
+        }
     case CB_MODAL_INIT:
         if(!modal_ending){
             if((c->r[0]&&!w32_dialog_set_focus(w32_dialog_first_focus()))||!w32_dialog_show()){
@@ -1514,6 +1540,16 @@ dialog_edit_message:
     /* A normalized argument cannot be reassigned within a case. These
        are pure ownership checks against the current runtime state. */
 #ifdef W32_WIDE_GUI
+    if(api==API_SETABORTPROC){
+        c->r[0]=0xffffffffuL;
+        if(a[1]>=image&&CODE_CONTAINS(a[1]-image)&&w32_print_set_abort(a[0],a[1]))
+            c->r[0]=1;
+        return 0;
+    }
+    if(api==API_PRINTEND){
+        U32 proc=w32_print_end_proc(a[0]);
+        if(proc)return start_print_callback(c,proc,a[0])?0:"cannot enter print AbortProc";
+    }
     if(api>=API_PRINTCREATE&&api<=API_PRINTABORT)
         return w32_print_api(api-API_PRINTCREATE,a,&c->r[0]);
     {

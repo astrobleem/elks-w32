@@ -27,5 +27,8 @@ struct w32_gdi_map *w32_print_mapping(uint32_t h);
 uint32_t w32_print_global_copy(const uint8_t *from,unsigned n);
 void w32_print_global_free(uint32_t handle);
 unsigned w32_print_setup(uint32_t address,uint32_t owner,uint32_t *result);
+unsigned w32_print_set_abort(uint32_t h,uint32_t proc);
+uint32_t w32_print_end_proc(uint32_t h);
+void w32_print_suspend(unsigned active);
 const char *w32_print_api(unsigned op,uint32_t *a,uint32_t *result);
 #endif
