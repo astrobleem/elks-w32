@@ -17,6 +17,17 @@ RegisterClassA:
 SendMessageA:
     jmp *iat_SendMessageA
 #endif
+#ifdef WITH_EDITDLG
+.globl SetDlgItemTextA
+SetDlgItemTextA:
+    jmp *iat_SetDlgItemTextA
+.globl GetDlgItemTextA
+GetDlgItemTextA:
+    jmp *iat_GetDlgItemTextA
+.globl SendDlgItemMessageA
+SendDlgItemMessageA:
+    jmp *iat_SendDlgItemMessageA
+#endif
 .globl GetWindowTextA
 GetWindowTextA:
     jmp *iat_GetWindowTextA
@@ -103,6 +114,11 @@ ilt_USER32:
 #ifdef WITH_EDITMSG
     .long api_SendMessageA-0x400000
 #endif
+#ifdef WITH_EDITDLG
+    .long api_SetDlgItemTextA-0x400000
+    .long api_GetDlgItemTextA-0x400000
+    .long api_SendDlgItemMessageA-0x400000
+#endif
     .long api_GetMenu-0x400000
     .long api_GetSubMenu-0x400000
     .long api_RegisterClassA-0x400000
@@ -141,6 +157,11 @@ iat_USER32:
 #ifdef WITH_EDITMSG
 iat_SendMessageA: .long api_SendMessageA-0x400000
 #endif
+#ifdef WITH_EDITDLG
+iat_SetDlgItemTextA: .long api_SetDlgItemTextA-0x400000
+iat_GetDlgItemTextA: .long api_GetDlgItemTextA-0x400000
+iat_SendDlgItemMessageA: .long api_SendDlgItemMessageA-0x400000
+#endif
 iat_GetMenu: .long api_GetMenu-0x400000
 iat_GetSubMenu: .long api_GetSubMenu-0x400000
 iat_RegisterClassA: .long api_RegisterClassA-0x400000
@@ -173,6 +194,14 @@ iat_DeleteObject: .long api_DeleteObject-0x400000
 #ifdef WITH_EDITMSG
 api_SendMessageA: .word 0
     .asciz "SendMessageA"
+#endif
+#ifdef WITH_EDITDLG
+api_SetDlgItemTextA: .word 0
+    .asciz "SetDlgItemTextA"
+api_GetDlgItemTextA: .word 0
+    .asciz "GetDlgItemTextA"
+api_SendDlgItemMessageA: .word 0
+    .asciz "SendDlgItemMessageA"
 #endif
 api_ExitProcess: .word 0
     .asciz "ExitProcess"

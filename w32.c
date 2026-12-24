@@ -76,6 +76,7 @@ enum { API_EXIT, API_MESSAGE, API_MODULE, API_REGISTER, API_CREATE,
        API_GETMENU, API_GETSUBMENU, API_ENABLEMENU, API_CHECKMENU,
        API_GETTEXT, API_SETTEXT, API_GETFOCUS, API_SETFOCUS, API_GETID, API_SENDMESSAGE,
        API_GLOBALALLOC, API_GLOBALLOCK, API_GLOBALUNLOCK, API_GLOBALFREE,
+       API_DLGSETTEXT, API_DLGGETTEXT, API_DLGSENDMESSAGE,
 #endif
        API_CHARNEXT, API_CHARPREV, API_STRCPYN, API_STRCMPI, API_STRCAT,
        API_COUNT };
@@ -165,7 +166,10 @@ static struct api { const char *dll; const char *name; unsigned argc; U32 iat; }
     {"KERNEL32.DLL","GlobalAlloc",2,0},
     {"KERNEL32.DLL","GlobalLock",1,0},
     {"KERNEL32.DLL","GlobalUnlock",1,0},
-    {"KERNEL32.DLL","GlobalFree",1,0}
+    {"KERNEL32.DLL","GlobalFree",1,0},
+    {"USER32.DLL","SetDlgItemTextA",3,0},
+    {"USER32.DLL","GetDlgItemTextA",4,0},
+    {"USER32.DLL","SendDlgItemMessageA",5,0}
 #endif
     ,{"USER32.DLL","CharNextA",1,0},
     {"USER32.DLL","CharPrevA",2,0},
@@ -1286,6 +1290,20 @@ static const char *win_api(struct cpu *c, unsigned api, U32 *a)
     int pen,brush,xormode=0;
     struct gdi_dc *d;
     char title[49], name[33], buf[121];
+#ifdef W32_WIDE_GUI
+    /* Resolve only our own current parent/EDIT child ID. These historical
+       convenience APIs send the same synchronous messages as SendMessage.
+       The argument vector has twelve slots; normalize it after ID checking.
+       Invalid parent/ID returns failure without touching caller buffers. */
+    if(api==API_DLGSETTEXT||api==API_DLGGETTEXT||api==API_DLGSENDMESSAGE) {
+        c->r[0]=0;
+        if(!window_live||destroying||!edit_live||a[0]!=HWND_ONE||a[1]!=(U32)edit.id)return 0;
+        if(api==API_DLGSETTEXT){a[3]=a[2];a[2]=0;a[1]=0x000cu;}
+        else if(api==API_DLGGETTEXT){l=a[2];a[2]=a[3];a[3]=l;a[1]=0x000du;}
+        else{a[1]=a[2];a[2]=a[3];a[3]=a[4];}
+        a[0]=EDIT_HWND;api=API_SENDMESSAGE;
+    }
+#endif
     switch (api) {
 #ifdef W32_WIDE_GUI
     case API_COMMANDLINE:
