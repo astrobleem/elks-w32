@@ -7,6 +7,7 @@ int w32_window_show(void);
 int w32_window_minimize(void);
 #if defined(W32_ELKS_WIDE) && defined(W32_NANOX)
 int w32_window_cursor_kind(unsigned kind);
+int w32_window_foreground(void);
 struct w32_geometry {
     unsigned x,y,width,height,outer_x,outer_y,outer_width,outer_height;
 };

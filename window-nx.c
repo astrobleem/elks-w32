@@ -313,6 +313,26 @@ unsigned w32_window_focus(void)
     }
     return focused==win?1u:0;
 }
+/* Foreground only the live owned top-level. The root's first child is the
+   server's highest sibling; check equality only, never inspect or expose
+   any unrelated window ID. Preserve genuine focus on our enabled EDIT. */
+int w32_window_foreground(void)
+{
+    GR_WINDOW_INFO own,root;
+    GR_WINDOW_ID focus,wanted;
+    if(!win||popup_window||pending_popup>=0)return 0;
+    GrGetWindowInfo(win,&own);
+    if(own.wid!=win||own.parent!=GR_ROOT_WINDOW_ID||!own.mapped||
+       !own.realized||own.inputonly)return 0;
+    focus=GrGetFocus();
+    wanted=active_edit&&active_edit->enabled&&edit_window&&focus==edit_window?edit_window:win;
+    GrRaiseWindow(win);GrSetFocus(wanted);GrFlush();
+    GrGetWindowInfo(GR_ROOT_WINDOW_ID,&root);
+    GrGetWindowInfo(win,&own);
+    if(root.wid!=GR_ROOT_WINDOW_ID||root.child!=win||own.wid!=win||
+       !own.mapped||!own.realized||GrGetFocus()!=wanted)return 0;
+    w32_edit_redraw();return 1;
+}
 /* Use actual Nano-X parent-relative geometry, not the caller's requested
    x/y alone. The runtime's own frame/menu and EDIT border define client
    origins. No unrelated drawable IDs are accepted or enumerated. */

@@ -77,7 +77,7 @@ enum { API_EXIT, API_MESSAGE, API_MODULE, API_REGISTER, API_CREATE,
        API_DLGSETTEXT, API_DLGGETTEXT, API_DLGSENDMESSAGE,
        API_OLDTEXTSIZE, API_TEXTCHARSET,
        API_POSTMESSAGE, API_PEEKMESSAGE,
-       API_SCREENTOCLIENT, API_CHILDFROMPOINT, API_LASTPOPUP, API_MOVEWINDOW, API_ENABLEWINDOW, API_TABTEXT, API_GETWINDOWLONG, API_SETWINDOWLONG, API_SETLASTERROR, API_LOCALTIME, API_LOPEN, API_LREAD, API_LCLOSE, API_LLSEEK, API_LCREAT, API_LWRITE, API_FINDFIRST, API_FINDCLOSE,
+       API_SCREENTOCLIENT, API_CHILDFROMPOINT, API_LASTPOPUP, API_MOVEWINDOW, API_ENABLEWINDOW, API_TABTEXT, API_GETWINDOWLONG, API_SETWINDOWLONG, API_SETLASTERROR, API_LOCALTIME, API_LOPEN, API_LREAD, API_LCLOSE, API_LLSEEK, API_LCREAT, API_LWRITE, API_FINDFIRST, API_FINDCLOSE, API_FOREGROUND,
 #endif
        API_CHARNEXT, API_CHARPREV, API_STRCPYN, API_STRCMPI, API_STRCAT,
        API_FILETITLE, API_DATEFORMAT, API_TIMEFORMAT, API_LOCALEINFO,
@@ -193,7 +193,8 @@ static struct api { const char *dll; const char *name; unsigned argc; U32 iat; }
     {"KERNEL32.DLL","_lcreat",2,0},
     {"KERNEL32.DLL","_lwrite",3,0},
     {"KERNEL32.DLL","FindFirstFileA",2,0},
-    {"KERNEL32.DLL","FindClose",1,0}
+    {"KERNEL32.DLL","FindClose",1,0},
+    {"USER32.DLL","SetForegroundWindow",1,0}
 #endif
     ,{"USER32.DLL","CharNextA",1,0},
     {"USER32.DLL","CharPrevA",2,0},
@@ -1736,6 +1737,11 @@ static const char *win_api(struct cpu *c, unsigned api, U32 *a)
             memcpy(p,edit.text+(unsigned)l,n);GUI_COMMIT(a[3],n);c->r[0]=n;return 0;
         default:return "unsupported owned EDIT message";
         }
+    case API_FOREGROUND:
+        c->r[0]=0;
+        if(window_live&&visible&&!iconic&&!destroying&&!common_live&&
+           !painting&&a[0]==HWND_ONE)c->r[0]=w32_window_foreground()!=0;
+        return 0;
     case API_GETFOCUS:
         c->r[0]=window_live&&visible&&!iconic?w32_window_focus():0;return 0;
     case API_SETFOCUS:

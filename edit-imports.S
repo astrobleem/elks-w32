@@ -1,5 +1,10 @@
 /* Original independent child EDIT fixture imports. */
 .text
+#ifdef WITH_FOREGROUND
+.globl SetForegroundWindow
+SetForegroundWindow:
+    jmp *iat_SetForegroundWindow
+#endif
 #ifdef WITH_POST
 .globl PostMessageA
 PostMessageA:
@@ -176,6 +181,9 @@ ilt_KERNEL32:
     .long api_lstrcmpA-0x400000
     .long 0
 ilt_USER32:
+#ifdef WITH_FOREGROUND
+    .long api_SetForegroundWindow-0x400000
+#endif
 #ifdef WITH_EDITMSG
     .long api_SendMessageA-0x400000
 #endif
@@ -250,6 +258,9 @@ iat_SetLastError: .long api_SetLastError-0x400000
 iat_lstrcmpA: .long api_lstrcmpA-0x400000
     .long 0
 iat_USER32:
+#ifdef WITH_FOREGROUND
+iat_SetForegroundWindow: .long api_SetForegroundWindow-0x400000
+#endif
 #ifdef WITH_EDITMSG
 iat_SendMessageA: .long api_SendMessageA-0x400000
 #endif
@@ -308,6 +319,10 @@ iat_PatBlt: .long api_PatBlt-0x400000
 iat_DeleteObject: .long api_DeleteObject-0x400000
     .long 0
 .section .idata$6,"aw"
+#ifdef WITH_FOREGROUND
+api_SetForegroundWindow: .word 0
+    .asciz "SetForegroundWindow"
+#endif
 #ifdef WITH_EDITMSG
 api_SendMessageA: .word 0
     .asciz "SendMessageA"
