@@ -4,7 +4,7 @@ CFLAGS ?= -Os -Wall -Wextra -Werror
 I386 = -m32 -march=i386 -Os -ffreestanding -fno-pic -fno-pie -fno-ident -fno-omit-frame-pointer -fno-asynchronous-unwind-tables -fno-stack-protector -mpreferred-stack-boundary=2
 PEFLAGS = --image-base 0x400000 --section-alignment 4096 --file-alignment 512 --disable-dynamicbase --disable-reloc-section --no-insert-timestamp --strip-all -e entry
 all: w32 arith.exe msgbox.exe window.exe rally.exe blit.exe geom.exe text.exe poly.exe rop.exe dc.exe events.exe mono.exe state.exe close.exe
-w32: w32.c
+w32: w32.c $(wildcard *.h)
 	$(CC) $(CFLAGS) -o $@ $<
 arith.o: arith.c
 	$(CC) $(I386) -c -o $@ $<
@@ -16,11 +16,13 @@ arith2.o: arith.c
 	$(CC) $(I386) -DINPUT=19 -c -o $@ $<
 arith2.exe: arith2.o imports.o
 	$(LD) -mi386pe $(PEFLAGS) --subsystem console --section-start=.bss=0x424000 -o $@ $^
-fixtures: all arith2.exe wide.exe widebss.exe widebounds.exe wideevents.exe startup.exe badout.exe badcall.exe badframe.exe heap.exe heapsize.exe heapfree.exe heaphndl.exe resource.exe resedge.exe reslen.exe resout.exe prefbase.exe reltype.exe relblock.exe reltarg.exe relstrip.exe
-check: all arith2.exe
+fixtures: all arith2.exe wide.exe widebss.exe widebounds.exe wideevents.exe startup.exe badout.exe badcall.exe badframe.exe heap.exe heapsize.exe heapfree.exe heaphndl.exe resource.exe resedge.exe reslen.exe resout.exe prefbase.exe reltype.exe relblock.exe reltarg.exe relstrip.exe oldbind.exe bindold.exe bindfwd.exe bindilt.exe bindsym.exe bindspan.exe bindterm.exe bindiat.exe bindord.exe cursor.exe badclass.exe keyhold.exe accel.exe accelend.exe accelflg.exe navkeys.exe
+check: fixtures keycheck acccheck
 	python3 check.py
+	./keycheck
+	./acccheck
 clean:
-	rm -f arith.o arith2.o imports.o arith.exe arith2.exe w32 msgbox.o gui-imports.o msgbox.exe window.o window-imports.o window.exe rally.o rally-imports.o rally.exe blit.o blit-imports.o blit.exe geom.o geom-imports.o geom.exe text.o text-imports.o text.exe poly.o poly-imports.o poly.exe rop.o rop-imports.o rop.exe dc.o dc-imports.o dc.exe events.o events-imports.o events.exe mono.o mono-imports.o mono.exe state.o state-imports.o state.exe close.o close-imports.o close.exe w32wide wide.o widebss.o wide-entry.o wide.exe widebss.exe w32wide-alloc wide-bounds.o widebounds.exe wideevents.o wideevents.exe startup.o startup.exe badout.o badout.exe badcall.o badcall.exe badframe.o badframe.exe heap.o heap.exe heapsize.o heapsize.exe heapfree.o heapfree.exe heaphndl.o heaphndl.exe resource.o resource.exe resedge.o resedge.exe reslen.o reslen.exe resout.o resout.exe prefbase.o prefbase.exe reltype.exe relblock.exe reltarg.exe relstrip.exe
+	rm -f arith.o arith2.o imports.o arith.exe arith2.exe w32 msgbox.o gui-imports.o msgbox.exe window.o window-imports.o window.exe rally.o rally-imports.o rally.exe blit.o blit-imports.o blit.exe geom.o geom-imports.o geom.exe text.o text-imports.o text.exe poly.o poly-imports.o poly.exe rop.o rop-imports.o rop.exe dc.o dc-imports.o dc.exe events.o events-imports.o events.exe mono.o mono-imports.o mono.exe state.o state-imports.o state.exe close.o close-imports.o close.exe w32wide wide.o widebss.o wide-entry.o wide.exe widebss.exe w32wide-alloc wide-bounds.o widebounds.exe wideevents.o wideevents.exe startup.o startup.exe badout.o badout.exe badcall.o badcall.exe badframe.o badframe.exe heap.o heap.exe heapsize.o heapsize.exe heapfree.o heapfree.exe heaphndl.o heaphndl.exe resource.o resource.exe resedge.o resedge.exe reslen.o reslen.exe resout.o resout.exe prefbase.o prefbase.exe reltype.exe relblock.exe reltarg.exe relstrip.exe oldbind.o oldbind.exe bindold.exe bindfwd.exe bindilt.exe bindsym.exe bindspan.exe bindterm.exe bindiat.exe bindord.exe cursor.o badclass.o cursor-imports.o cursor.exe badclass.exe keycheck keyhold.o keyhold.exe accel.o accel-imports.o accel-resource.o accelend.o accelflg.o accel.exe accelend.exe accelflg.exe acccheck navkeys.o navkeys.exe
 .PHONY: all fixtures check clean
 msgbox.o: msgbox.c
 	$(CC) $(I386) -c -o $@ $<
@@ -101,7 +103,7 @@ close-imports.o: close-imports.S
 close.exe: close.o close-imports.o
 	$(LD) -mi386pe $(PEFLAGS) --subsystem windows -o $@ $^
 # Deliberately host-only wide mapping experiment; native w32 is unchanged.
-w32wide: w32.c
+w32wide: w32.c $(wildcard *.h)
 	$(CC) $(CFLAGS) -DW32_HOST_WIDE -o $@ $<
 wide.o: wide.c
 	$(CC) $(I386) -c -o $@ $<
@@ -189,3 +191,61 @@ reltarg.exe: prefbase.exe reloc-fixture.py
 	python3 reloc-fixture.py $@ target
 relstrip.exe: prefbase.exe reloc-fixture.py
 	python3 reloc-fixture.py $@ stripped
+oldbind.o: oldbind.S
+	$(CC) -m32 -c -o $@ $<
+oldbind.exe: oldbind.o
+	$(LD) -mi386pe $(PEFLAGS) --subsystem console -o $@ $^
+bindold.exe: oldbind.exe bound-fixture.py
+	python3 bound-fixture.py $@ positive
+bindfwd.exe: oldbind.exe bound-fixture.py
+	python3 bound-fixture.py $@ forwarder
+bindilt.exe: oldbind.exe bound-fixture.py
+	python3 bound-fixture.py $@ ilt
+bindsym.exe: oldbind.exe bound-fixture.py
+	python3 bound-fixture.py $@ symbol
+bindspan.exe: oldbind.exe bound-fixture.py
+	python3 bound-fixture.py $@ overlap
+bindterm.exe: oldbind.exe bound-fixture.py
+	python3 bound-fixture.py $@ terminator
+bindiat.exe: oldbind.exe bound-fixture.py
+	python3 bound-fixture.py $@ iat
+bindord.exe: oldbind.exe bound-fixture.py
+	python3 bound-fixture.py $@ ordinal
+cursor.o: cursor.c win32.h
+	$(CC) $(I386) -c -o $@ $<
+badclass.o: cursor.c win32.h
+	$(CC) $(I386) -DBAD_CLASS_SIZE -c -o $@ $<
+cursor-imports.o: cursor-imports.S
+	$(CC) -m32 -c -o $@ $<
+cursor.exe: cursor.o cursor-imports.o
+	$(LD) -mi386pe $(PEFLAGS) --subsystem windows -o $@ $^
+badclass.exe: badclass.o cursor-imports.o
+	$(LD) -mi386pe $(PEFLAGS) --subsystem windows -o $@ $^
+keycheck: key-event-check.c key-event.h key-param.h
+	$(CC) $(CFLAGS) -o $@ key-event-check.c
+keyhold.o: keyhold.c win32.h
+	$(CC) $(I386) -c -o $@ $<
+keyhold.exe: keyhold.o events-imports.o
+	$(LD) -mi386pe $(PEFLAGS) --subsystem windows -o $@ $^
+accel.o: accel.c win32.h
+	$(CC) $(I386) -c -o $@ $<
+accel-imports.o: accel-imports.S
+	$(CC) -m32 -c -o $@ $<
+accel-resource.o: accel-resource.S
+	$(CC) -m32 -c -o $@ $<
+accelend.o: accel-resource.S
+	$(CC) -m32 -DBAD_ACCEL_END -c -o $@ $<
+accelflg.o: accel-resource.S
+	$(CC) -m32 -DBAD_ACCEL_FLAGS -c -o $@ $<
+accel.exe: accel.o accel-imports.o accel-resource.o
+	$(LD) -mi386pe $(PEFLAGS) --subsystem windows -o $@ $^
+accelend.exe: accel.o accel-imports.o accelend.o
+	$(LD) -mi386pe $(PEFLAGS) --subsystem windows -o $@ $^
+accelflg.exe: accel.o accel-imports.o accelflg.o
+	$(LD) -mi386pe $(PEFLAGS) --subsystem windows -o $@ $^
+acccheck: accel-match-check.c wide-accel.h
+	$(CC) $(CFLAGS) -o $@ accel-match-check.c
+navkeys.o: navkeys.c win32.h
+	$(CC) $(I386) -fno-jump-tables -c -o $@ $<
+navkeys.exe: navkeys.o events-imports.o
+	$(LD) -mi386pe $(PEFLAGS) --subsystem windows -o $@ $^

@@ -6,7 +6,6 @@
 #define RT_STRING 6u
 #define RESOURCE_ENTRIES 128u
 #define RESOURCE_STRING_MAX 255u
-static U32 resource_rva,resource_size;
 static int resource_read(U32 relative,U8 *out,unsigned n)
 {
     return resource_size&&in_range(relative,n,resource_size)&&
@@ -39,26 +38,35 @@ static int resource_child(U32 dir,U32 id,int subdir,U32 *next)
     }
     return found;
 }
+/* Numeric resource type/id, then actual English-US or neutral language. */
+static int resource_data(U32 kind,U32 id,U32 *at,U32 *bytes)
+{
+    U32 type,item,desc,rva;
+    U8 meta[16];
+    int k;
+    if(!resource_size||id>65535uL)return 0;
+    k=resource_child(0,kind,1,&type);if(k!=1)return k;
+    k=resource_child(type,id,1,&item);if(k!=1)return k;
+    k=resource_child(item,0x409u,0,&desc);
+    if(!k)k=resource_child(item,0,0,&desc);
+    if(k!=1)return k;
+    if(!resource_read(desc,meta,sizeof meta)||r32(meta+12))return -1;
+    rva=r32(meta);*bytes=r32(meta+4);
+    if(rva<resource_rva||!*bytes||!in_range(rva-resource_rva,*bytes,resource_size))return -1;
+    *at=rva-resource_rva;return 1;
+}
 /* Returns present even for a length-zero slot in an existing string
  * bundle; absent block/type/language is distinct from invalid encoding.
  * The caller's ANSI capacity includes the terminator. This profile accepts
  * only ASCII code units (including controls); no silent Unicode conversion. */
 static int resource_string(U32 id,U32 capacity,U8 *out,unsigned *copied)
 {
-    U32 type,block,desc,at,bytes,pos=0,selected=0,span;
-    U8 meta[16],tiny[2];
+    U32 at=0,bytes=0,pos=0,selected=0,span;
+    U8 tiny[2];
     unsigned i,want=(unsigned)(id&15u),length=0,n;
     int k;
-    if(!resource_size||id>65535uL)return 0;
-    k=resource_child(0,RT_STRING,1,&type);if(k!=1)return k;
-    k=resource_child(type,(id>>4)+1u,1,&block);if(k!=1)return k;
-    k=resource_child(block,0x409u,0,&desc);
-    if(!k)k=resource_child(block,0,0,&desc);
-    if(k!=1)return k;
-    if(!resource_read(desc,meta,sizeof meta)||r32(meta+12))return -1;
-    at=r32(meta);bytes=r32(meta+4);
-    if(at<resource_rva||!bytes||!in_range(at-resource_rva,bytes,resource_size))return -1;
-    at-=resource_rva;
+    if(id>65535uL)return 0;
+    k=resource_data(RT_STRING,(id>>4)+1u,&at,&bytes);if(k!=1)return k;
     for(i=0;i<16;++i) {
         if(!in_range(pos,2,bytes)||!resource_read(at+pos,tiny,2))return -1;
         n=r16(tiny);pos+=2;span=2uL*n;

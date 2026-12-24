@@ -40,7 +40,9 @@ w32 /root/rally.exe
 
 The arithmetic sample deliberately exits with status 37. Press Enter to dismiss the message box. In the window sample, press a key to repaint and Esc to close. Paddle Rally is a tiny original game: Space serves, A and L move the paddle, and Esc exits. These are examples of the supported subset, not compatibility promises for unrelated Windows programs.
 
-The development-only host runner can validate original sample admission and interpreter behavior without Nano-X:
+For a keyboard demonstration, run `w32 /root/navkeys.exe` and press Backspace, Tab, Return, Left, Right, Up, Down, Home, End, F1, F5, F11, Alt+B, then Esc. Each accepted step extends the cyan bar.
+
+The development-only host runner can validate the original sample admission, interpreter behavior and key/accelerator mapping without Nano-X:
 
 ```sh
 make check
@@ -53,8 +55,9 @@ The last program deliberately exits with status 93 after testing a large interpr
 ## What works in this preview
 
 - Checked i386 PE32 section mapping at the declared virtual image base, bounded guest memory, known-name import resolution, and a limited instruction interpreter. The alternate wide ELKS runner uses ordinary process-owned far memory, with a 512 KiB image backing cap.
-- Limited preferred-base relocation metadata validation; no actual rebasing.
-- Basic window creation, painting, timers, keyboard press/ASCII character messages, and normal mouse-driven window closing through Nano-X.
+- Limited preferred-base relocation metadata validation; no actual rebasing. Historical bound imports are resolved only by their original known names; stored addresses are never executed.
+- Basic window creation, painting, timers, and normal mouse-driven window closing through Nano-X. A limited extended window class and standard arrow, text and wait cursors are available.
+- Keyboard presses and ASCII characters, Backspace/Tab/Return, arrows, Home/End, and tested F1/F5/F11. The server's reported Alt modifier drives system key/character messages. Limited numeric accelerator resources generate ordinary window commands.
 - Limited GDI brushes, pens, text, geometric shapes, bitmaps, raster operations, and common device contexts.
 - Initial command-line and startup-info APIs, a small movable local-memory subset, and bounded ASCII string resources.
 
@@ -63,8 +66,8 @@ The protected-mode ELKS prototype has executed an independently generated 460,46
 ## What does not work yet
 
 - Many Win32 APIs and instruction forms, modern or large applications, DLL loading, general Windows multitasking or Windows system components.
-- Real Win95 Notepad and other stock Windows applications are not currently supported. Old bound-import formats, menus, edit controls, multiple windows, and numerous APIs remain incomplete.
-- Actual key-up delivery is not qualified with the tested Nano-X keyboard backend. General game controls are therefore incomplete.
+- Real Win95 Notepad and other stock Windows applications are not currently supported. Menus, edit controls, multiple windows, DLL loading and numerous APIs remain incomplete.
+- The runner translates key-up events if the server supplies them, but the tested keyboard backend does not report releases. On that backend, Insert, Page Up/Down, Delete and F12 are not reliably distinguishable; W32 does not guess the missing key state. General game controls are therefore incomplete.
 - Other video modes, sound, networking, physical hardware, and release packaging are not qualified.
 
 Treat W32 as a compatibility experiment intended for known test executables. It is not a security sandbox for untrusted software.

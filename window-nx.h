@@ -5,8 +5,16 @@ unsigned w32_system_metric(unsigned index);
 int w32_window_open(const char *title, int x, int y, int w, int h, unsigned long background);
 int w32_window_show(void);
 int w32_window_minimize(void);
+#if defined(W32_ELKS_WIDE) && defined(W32_NANOX)
+int w32_window_cursor_kind(unsigned kind);
+#else
 int w32_window_cursor(int hide);
+#endif
+#if defined(W32_ELKS_WIDE) && defined(W32_NANOX)
+int w32_window_event(unsigned *msg, unsigned *key, unsigned *character,unsigned *mods);
+#else
 int w32_window_event(unsigned *msg, unsigned *key, unsigned *character);
+#endif
 int w32_window_take_exposure(void);
 void w32_window_beginpaint(int erase,unsigned long background);
 void w32_window_endpaint(void);

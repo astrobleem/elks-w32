@@ -124,56 +124,7 @@ static int wide_guest_writable(U32 addr,unsigned n)
 {
     return wide_guest_contains(addr,n,P_WRITE);
 }
-static const char *link_import(U32 at,U32 size,U32 iat,U32 iatsize)
-{
-    U8 desc[20],lookup[4],slot[4],hint[2];
-    U32 slots[API_COUNT]={0},name,ilt,ft,offset,addr;
-    unsigned i,j,k,n=0,bytes=0;
-    if(size<40||size>MAX_IMPORT_DIR||iatsize<8||iatsize>64u*4u||iatsize%4u)
-        return "bad import directory size";
-    if(!wide_contains(at,(unsigned)size,P_READ,1)||!wide_contains(iat,(unsigned)iatsize,P_READ,1))
-        return "unmapped import directory";
-    for(i=0;i<4&&20u*(i+1u)<=size;++i) {
-        if(!wide_image_read(at+20u*i,desc,20,P_READ,1))return "unmapped import descriptor";
-        for(j=0;j<20&&!desc[j];++j);
-        if(j==20)break;
-        if(i==3)return "too many import descriptors";
-        ilt=r32(desc);ft=r32(desc+16);
-        if(r32(desc+4)||r32(desc+8))return "bound imports not supported";
-        if(ft<iat||(ft-iat)%4u)return "incompatible import address table";
-        for(offset=0;offset<=API_COUNT*4u;offset+=4) {
-            if(!in_range(ft-iat,offset+4,iatsize)||!in_range(ilt,offset+4,image_size))
-                return "incompatible import address table";
-            addr=ft+offset;
-            if(!wide_image_read(ilt+offset,lookup,4,P_READ,1)||
-               !wide_image_read(addr,slot,4,P_READ,1)||
-               overlaps(ilt+offset,4,iat,iatsize)||overlaps(at,20u*(i+2u),addr,4))
-                return "unmapped or overlapping import tables";
-            name=r32(lookup);
-            if(r32(slot)!=name)return "mismatched import tables";
-            bytes+=4;
-            if(!name)break;
-            if(!wide_image_read(name,hint,2,P_READ,1))return "bad import name";
-            for(k=0;k<API_COUNT;++k)
-                if(wide_name(r32(desc+12),apis[k].dll,1)&&wide_name(name+2,apis[k].name,0))break;
-            if(k==API_COUNT) {
-                for(k=0;k<API_COUNT;++k)if(wide_name(r32(desc+12),apis[k].dll,1))break;
-                return k==API_COUNT?"unsupported import DLL":"unsupported import symbol";
-            }
-            if(slots[k]||n==API_COUNT)return "duplicate or excess import";
-            for(j=0;j<API_COUNT;++j)if(slots[j]==addr)return "duplicate import address";
-            slots[k]=addr;apis[k].iat=image+addr;++n;
-        }
-        if(offset>API_COUNT*4u)return "missing thunk terminator";
-    }
-    if(!slots[API_EXIT]||bytes!=iatsize||20u*(i+1u)>size||overlaps(at,20u*(i+1u),iat,iatsize))
-        return "required ExitProcess import or import terminator missing";
-    for(k=0;k<API_COUNT;++k)if(slots[k]) {
-        w32(slot,SERVICE_TOKEN+4u*k);
-        if(!wide_image_write(slots[k],slot,4,P_READ,1))return "native-wide IAT write failed";
-    }
-    return 0;
-}
+#include "wide-import.h"
 #else
 /* Deliberately small admission gate for the ordinary native-wide console
  * witness: exactly one KERNEL32 ExitProcess thunk. No GUI/heap claims. */

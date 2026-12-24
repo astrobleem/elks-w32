@@ -8,6 +8,9 @@
 static GR_WINDOW_ID win, bitmap;
 static GR_GC_ID gc;
 static GR_CURSOR_ID transparent_cursor;
+#if defined(W32_ELKS_WIDE) && defined(W32_NANOX)
+static GR_CURSOR_ID ibeam_cursor,wait_cursor;
+#endif
 static int display_open, held_valid;
 static GR_EVENT held_event;
 static GR_FONT_ID fixed_font, active_font;
@@ -64,6 +67,9 @@ int w32_display_open(void)
     if(!gc){GrClose();return 0;}
     GrSetGCUseBackground(gc,GR_FALSE);
     text_opaque=0;text_bg_valid=0;active_font=0;fixed_font=0;held_valid=0;transparent_cursor=0;
+#if defined(W32_ELKS_WIDE) && defined(W32_NANOX)
+    ibeam_cursor=wait_cursor=0;
+#endif
     palette_valid=pixel_valid=0;
     memset(font_metrics,0,sizeof font_metrics);
     display_open=1;
@@ -90,6 +96,9 @@ int w32_window_open(const char *title, int x, int y, int w, int h, unsigned long
     ww = w; wh = h;
     strcpy(caption, title);
     GrSelectEvents(win, GR_EVENT_MASK_EXPOSURE | GR_EVENT_MASK_KEY_DOWN |
+#if defined(W32_ELKS_WIDE) && defined(W32_NANOX)
+                         GR_EVENT_MASK_KEY_UP |
+#endif
                          GR_EVENT_MASK_BUTTON_UP | GR_EVENT_MASK_CLOSE_REQ);
     return 1;
 }
@@ -110,6 +119,39 @@ int w32_window_minimize(void)
     GrFlush();GrGetWindowInfo(win,&info);
     return info.wid==win&&!info.mapped;
 }
+#if defined(W32_ELKS_WIDE) && defined(W32_NANOX)
+/* Independently drawn sixteen-pixel I-beam and hourglass silhouettes.
+ * Nano-X owns real cursor resources and updates the actual display. */
+static GR_BITMAP ibeam_bits[16]={
+    0,0x0ff0,0x0180,0x0180,0x0180,0x0180,0x0180,0x0180,
+    0x0180,0x0180,0x0180,0x0180,0x0180,0x0180,0x0ff0,0
+};
+static GR_BITMAP wait_bits[16]={
+    0,0x7ffe,0x4002,0x2004,0x1008,0x0810,0x0420,0x0240,
+      0x0240,0x0420,0x0810,0x1008,0x2004,0x4002,0x7ffe,0
+};
+int w32_window_cursor_kind(unsigned kind)
+{
+    GR_WINDOW_INFO info;
+    GR_CURSOR_ID wanted=0;
+    GR_BITMAP zero[1]={0};
+    if(!win||kind>3)return 0;
+    if(kind==1) {
+        if(!transparent_cursor)transparent_cursor=GrNewCursor(1,1,0,0,WHITE,BLACK,zero,zero);
+        wanted=transparent_cursor;
+    } else if(kind==2) {
+        if(!ibeam_cursor)ibeam_cursor=GrNewCursor(16,16,7,7,WHITE,BLACK,ibeam_bits,ibeam_bits);
+        wanted=ibeam_cursor;
+    } else if(kind==3) {
+        if(!wait_cursor)wait_cursor=GrNewCursor(16,16,7,7,WHITE,BLACK,wait_bits,wait_bits);
+        wanted=wait_cursor;
+    }
+    if(kind&&!wanted)return 0;
+    GrSetWindowCursor(win,wanted);
+    GrFlush();GrGetWindowInfo(win,&info);
+    return info.wid==win&&info.cursor==wanted;
+}
+#else
 int w32_window_cursor(int hide)
 {
     GR_WINDOW_INFO info;
@@ -124,6 +166,7 @@ int w32_window_cursor(int hide)
     GrFlush();GrGetWindowInfo(win,&info);
     return info.wid==win&&info.cursor==wanted;
 }
+#endif
 /* Only queued exposure events for our window are coalesced. A real key
  * or close event stays in the Nano-X queue. */
 int w32_window_take_exposure(void)
@@ -141,35 +184,18 @@ int w32_window_take_exposure(void)
     }
     return n!=0;
 }
-static unsigned virtual_key(unsigned ch)
-{
-    /* ASCII keyboard driver, US-layout character mapping. No invented
-       scan codes, modifier flags, or key releases. */
-    if(ch>='a'&&ch<='z')return ch-'a'+'A';
-    if((ch>='A'&&ch<='Z')||(ch>='0'&&ch<='9')||ch==32||ch==27)return ch;
-    switch(ch) {
-    case ';': case ':': return 0xba;
-    case '=': case '+': return 0xbb;
-    case ',': case '<': return 0xbc;
-    case '-': case '_': return 0xbd;
-    case '.': case '>': return 0xbe;
-    case '/': case '?': return 0xbf;
-    case '`': case '~': return 0xc0;
-    case '[': case '{': return 0xdb;
-    case '\\': case '|': return 0xdc;
-    case ']': case '}': return 0xdd;
-    case '\'': case '"': return 0xde;
-    case ')': return '0'; case '!': return '1'; case '@': return '2';
-    case '#': return '3'; case '$': return '4'; case '%': return '5';
-    case '^': return '6'; case '&': return '7'; case '*': return '8';
-    case '(': return '9';
-    default:return 0;
-    }
-}
+#include "key-event.h"
+#if defined(W32_ELKS_WIDE) && defined(W32_NANOX)
+int w32_window_event(unsigned *msg, unsigned *key, unsigned *character,unsigned *mods)
+#else
 int w32_window_event(unsigned *msg, unsigned *key, unsigned *character)
+#endif
 {
     GR_EVENT ev;
     *character=0;
+#if defined(W32_ELKS_WIDE) && defined(W32_NANOX)
+    *mods=0;
+#endif
     for (;;) {
         if(held_valid){ev=held_event;held_valid=0;}
         else if (period) {
@@ -197,6 +223,20 @@ int w32_window_event(unsigned *msg, unsigned *key, unsigned *character)
             *msg = 0x000f;
             return 1;
         }
+#if defined(W32_ELKS_WIDE) && defined(W32_NANOX)
+        if((ev.type==GR_EVENT_TYPE_KEY_DOWN||ev.type==GR_EVENT_TYPE_KEY_UP)&&
+           ev.keystroke.wid==win&&translate_key_event((unsigned)ev.type,ev.keystroke.ch,msg,key,character)) {
+            /* Only server-reported modifier flags, never inferred from the
+               printable character. Internal bits match ACCEL flags. */
+            unsigned kmod=ev.keystroke.modifiers;
+            if(kmod&MWKMOD_SHIFT)*mods|=4u;
+            if(kmod&MWKMOD_CTRL)*mods|=8u;
+            if(kmod&MWKMOD_ALT)*mods|=16u;
+            *msg=reported_system_key(*msg,(kmod&MWKMOD_ALT)!=0);
+            if(kmod&(MWKMOD_META|MWKMOD_ALTGR))*mods|=0x8000u;
+            return 1;
+        }
+#else
         if (ev.type == GR_EVENT_TYPE_KEY_DOWN && ev.keystroke.wid == win) {
             unsigned ch = ev.keystroke.ch;
             if(ch==MWKEY_ESCAPE)ch=27;
@@ -206,6 +246,7 @@ int w32_window_event(unsigned *msg, unsigned *key, unsigned *character)
                 return 1;
             }
         }
+#endif
         if(ev.type==GR_EVENT_TYPE_CLOSE_REQ&&ev.general.wid==win) {
             *msg=0x0010;return 1;
         }
@@ -280,6 +321,11 @@ void w32_window_close(void)
     if (!display_open) return;
     if(win)GrDestroyWindow(win);
     if(transparent_cursor)GrDestroyCursor(transparent_cursor);
+#if defined(W32_ELKS_WIDE) && defined(W32_NANOX)
+    if(ibeam_cursor)GrDestroyCursor(ibeam_cursor);
+    if(wait_cursor)GrDestroyCursor(wait_cursor);
+    ibeam_cursor=wait_cursor=0;
+#endif
     transparent_cursor=0;GrDestroyGC(gc);
     if (fixed_font) GrDestroyFont(fixed_font);
     fixed_font=active_font=0;

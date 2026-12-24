@@ -5,3 +5,5 @@
 /w32wide
 /w32wide-alloc
 __pycache__/
+/keycheck
+/acccheck

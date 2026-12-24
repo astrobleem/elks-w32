@@ -2,7 +2,6 @@
  * the declared image base in its own virtual address space. It never
  * relocates native pointers, writes to these targets, or uses another base. */
 #define RELOC_LIMIT 32768uL
-static U32 reloc_rva,reloc_size;
 static int reloc_read(U32 offset,U8 *p,unsigned n)
 {
     return in_range(offset,n,reloc_size)&&wide_image_read(reloc_rva+offset,p,n,P_READ,1);

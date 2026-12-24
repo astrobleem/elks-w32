@@ -72,7 +72,7 @@ enum { API_EXIT, API_MESSAGE, API_MODULE, API_REGISTER, API_CREATE,
 #ifdef W32_WIDE_GUI
        API_COMMANDLINE, API_STARTUPINFO,
        API_LOCALALLOC, API_LOCALLOCK, API_LOCALUNLOCK, API_LOCALREALLOC, API_LOCALFREE, API_LASTERROR,
-       API_LOADSTRING,
+       API_LOADSTRING, API_LOADCURSOR, API_REGISTEREX, API_LOADACCEL, API_TRANSLATEACCEL,
 #endif
        API_COUNT };
 typedef char api_tokens_disjoint[(4uL*API_COUNT<CALLBACK_RETURN-SERVICE_TOKEN)?1:-1];
@@ -143,7 +143,11 @@ static struct api { const char *dll; const char *name; unsigned argc; U32 iat; }
     {"KERNEL32.DLL","LocalReAlloc",3,0},
     {"KERNEL32.DLL","LocalFree",1,0},
     {"KERNEL32.DLL","GetLastError",0,0},
-    {"USER32.DLL","LoadStringA",4,0}
+    {"USER32.DLL","LoadStringA",4,0},
+    {"USER32.DLL","LoadCursorA",2,0},
+    {"USER32.DLL","RegisterClassExA",1,0},
+    {"USER32.DLL","LoadAcceleratorsA",2,0},
+    {"USER32.DLL","TranslateAcceleratorA",3,0}
 #endif
 #endif
 };
@@ -223,11 +227,13 @@ static U8 create_struct[48];
 #define COMMAND_BASE 0x90000100uL
 static U8 command_line[81];
 static unsigned command_length;
+static U32 resource_rva,resource_size,reloc_rva,reloc_size;
 #include "wide-local-heap.h"
 #endif
 #include "wide-elks-storage.h"
 #ifdef W32_WIDE_GUI
 #include "wide-resource.h"
+#include "wide-accel.h"
 #include "wide-reloc.h"
 #endif
 #else
@@ -463,7 +469,11 @@ static const char *load_pe(FILE *f)
         return "resource directory is not initialized read-only data";
     if(!validate_preferred_relocations())return "invalid preferred-base relocation metadata";
 #endif
+#ifdef W32_WIDE_GUI
+    if (!at) return "required ExitProcess import missing";
+#else
     if (!at || !iat) return "required ExitProcess import missing";
+#endif
 #ifdef W32_ELKS_WIDE
     printf("W32 WIDE ALLOC: %u owned allocations, %lu requested bytes\n",wide_count,(unsigned long)wide_total);
 #endif
@@ -850,8 +860,24 @@ static U32 window_proc;
 static char class_name[33];
 static unsigned window_live, visible, destroying, paint_pending, quitting, iconic;
 #define CURSOR_DEFAULT 0x400uL
+#ifdef W32_WIDE_GUI
+#define CURSOR_IBEAM 0x401uL
+#define CURSOR_WAIT 0x402uL
+static U32 class_cursor;
+static int cursor_known(U32 h)
+{
+    return h==CURSOR_DEFAULT||h==CURSOR_IBEAM||h==CURSOR_WAIT;
+}
+static unsigned cursor_kind(U32 h)
+{
+    return !h?1u:h==CURSOR_IBEAM?2u:h==CURSOR_WAIT?3u:0u;
+}
+#endif
 static U32 cursor_value;
 static unsigned initial_invalid, paint_erase, next_paint_erase, pending_char, last_char;
+#ifdef W32_WIDE_GUI
+static unsigned last_mods,pending_char_message;
+#endif
 static U32 class_background;
 static unsigned winw, winh;
 static U32 quitcode, painting, last_msg, last_wp, last_lp;
@@ -994,7 +1020,15 @@ static int is_selected(U32 h)
 #define WM_NCCREATE 0x81
 #define WM_NCDESTROY 0x82
 #define WM_KEYDOWN 0x100
+#ifdef W32_WIDE_GUI
+#define WM_KEYUP 0x101
+#define WM_SYSKEYDOWN 0x104
+#define WM_SYSKEYUP 0x105
+#define WM_SYSCHAR 0x106
+#include "key-param.h"
+#endif
 #define WM_CHAR 0x102
+#define WM_COMMAND 0x111
 #define WM_SYSCOMMAND 0x112
 #define SC_CLOSE 0xf060u
 
@@ -1025,11 +1059,18 @@ static void close_window(void)
     window_live = visible = destroying = paint_pending = iconic = 0;
     cursor_value=0;
     initial_invalid=paint_erase=next_paint_erase=pending_char=last_char=0;
+#ifdef W32_WIDE_GUI
+    last_mods=pending_char_message=0;
+#endif
     painting = 0; timer_period=0;common_live=display_dc_live=0;
     memdc_live=bitmap_live=bitmapw=bitmaph=bitmap_mono=0;
     selected_bitmap=0;
 }
-enum continuation { CB_DISPATCH, CB_NCCREATE, CB_CREATE, CB_SIZE, CB_SHOWSIZE, CB_UPDATE, CB_DEFAULT_CLOSE, CB_DESTROY, CB_NCDESTROY };
+enum continuation { CB_DISPATCH, CB_NCCREATE, CB_CREATE, CB_SIZE, CB_SHOWSIZE, CB_UPDATE, CB_DEFAULT_CLOSE, CB_DESTROY, CB_NCDESTROY
+#ifdef W32_WIDE_GUI
+    , CB_ACCEL
+#endif
+};
 
 static int start_callback(struct cpu *c, unsigned mode, U32 msg, U32 wp, U32 lp)
 {
@@ -1081,6 +1122,11 @@ static const char *finish_callback(struct cpu *c)
         close_window();
         c->r[0] = 1;
         break;
+#ifdef W32_WIDE_GUI
+    case CB_ACCEL:
+        if(painting)return "accelerator callback returned before EndPaint";
+        c->r[0]=1;break;
+#endif
     case CB_DISPATCH:
         if (painting) return "window procedure returned before EndPaint";
         break;
@@ -1092,6 +1138,10 @@ static const char *win_api(struct cpu *c, unsigned api, U32 *a)
     U8 *p;
     GUI_STORAGE;
     unsigned i,m,key,character,width,height,n,tw,th;
+#ifdef W32_WIDE_GUI
+    unsigned mods=0;
+    struct accel_table *accel;
+#endif
 #ifdef W32_NANOX
     struct w32_text_metrics fm;
     struct w32_point points[POLYGON_LIMIT];
@@ -1125,6 +1175,22 @@ static const char *win_api(struct cpu *c, unsigned api, U32 *a)
     case API_LASTERROR:
         /* Errors from the supported process-local heap APIs. */
         c->r[0]=local_last_error;return 0;
+    case API_LOADACCEL:
+        c->r[0]=0;
+        if(a[0]!=image||a[1]>65535uL)return 0;
+        if(load_accel(a[1],&c->r[0])<0)return "invalid or unsupported RT_ACCELERATOR resource";
+        return 0;
+    case API_TRANSLATEACCEL:
+        c->r[0]=0;accel=accel_handle(a[1]);
+        if(!accel||!window_live||!visible||iconic||destroying||a[0]!=HWND_ONE)return 0;
+        p=GUI_IN(a[2],28);
+        if(!p||!dispatchable||c->depth||r32(p)!=HWND_ONE||r32(p+4)!=last_msg||
+           r32(p+8)!=last_wp||r32(p+12)!=last_lp)return "invalid TranslateAcceleratorA message";
+        if((last_msg!=WM_KEYDOWN&&last_msg!=WM_SYSKEYDOWN)||pending_char)return 0;
+        n=accel_match(accel,(unsigned)last_wp,last_char,last_mods);
+        if(!n)return 0;
+        dispatchable=0;last_char=0;
+        return start_callback(c,CB_ACCEL,WM_COMMAND,0x10000uL+n,0)?0:"cannot dispatch accelerator command";
     case API_LOADSTRING:
         c->r[0]=0;n=0;
         if(a[0]!=image||!a[2]||!a[3]||a[3]>0x7fffffffuL)return 0;
@@ -1138,6 +1204,30 @@ static const char *win_api(struct cpu *c, unsigned api, U32 *a)
         if (a[0]) return "only current module supported";
         c->r[0] = image;
         return 0;
+#ifdef W32_WIDE_GUI
+    case API_LOADCURSOR:
+        /* Shared basic system cursors only; no application cursor resources. */
+        c->r[0]=0;
+        if(a[0])return 0;
+        if(a[1]==32512uL)c->r[0]=CURSOR_DEFAULT;
+        else if(a[1]==32513uL)c->r[0]=CURSOR_IBEAM;
+        else if(a[1]==32514uL)c->r[0]=CURSOR_WAIT;
+        return 0;
+    case API_REGISTEREX:
+        /* Exact i386 WNDCLASSEXA, not a cast to WNDCLASSA. Class menus,
+           icons, extra storage and special class styles are not supplied. */
+        p=GUI_IN(a[0],48);
+        c->r[0]=0;
+        if(!p||window_proc||r32(p)!=48||r32(p+4)||r32(p+12)||r32(p+16)||
+           r32(p+20)!=image||r32(p+24)||!cursor_known(r32(p+28))||
+           (r32(p+32)!=6&&r32(p+32)!=STOCK_BLACK_BRUSH&&r32(p+32)!=STOCK_WHITE_BRUSH)||
+           r32(p+36)||r32(p+44)||!guest_string(r32(p+40),class_name,sizeof class_name))
+            return "unsupported WNDCLASSEXA";
+        if(r32(p+8)<image||!CODE_CONTAINS(r32(p+8)-image))return "invalid window procedure";
+        window_proc=r32(p+8);class_cursor=r32(p+28);
+        class_background=r32(p+32)==STOCK_BLACK_BRUSH?0:0xffffffuL;
+        c->r[0]=1;return 0;
+#endif
     case API_REGISTER:
         p = GUI_IN(a[0],40);
         c->r[0] = 0;
@@ -1148,6 +1238,9 @@ static const char *win_api(struct cpu *c, unsigned api, U32 *a)
         if (r32(p+4) < image || !CODE_CONTAINS(r32(p+4)-image))
             return "invalid window procedure";
         window_proc = r32(p+4);
+#ifdef W32_WIDE_GUI
+        class_cursor=CURSOR_DEFAULT;
+#endif
         class_background=r32(p+28)==STOCK_BLACK_BRUSH?0:0xffffffuL;
         c->r[0] = 1;
         return 0;
@@ -1165,7 +1258,14 @@ static const char *win_api(struct cpu *c, unsigned api, U32 *a)
 #else
         return "CreateWindowExA: Nano-X backend unavailable";
 #endif
+#ifdef W32_WIDE_GUI
+        if(class_cursor!=CURSOR_DEFAULT&&(!w32_window_cursor_kind(cursor_kind(class_cursor)))) {
+            w32_window_close();return "Nano-X class cursor assignment failed";
+        }
+        window_live=1;cursor_value=class_cursor;
+#else
         window_live = 1;cursor_value=CURSOR_DEFAULT;
+#endif
         winw = (unsigned)a[6] - 4u;
         winh = (unsigned)a[7] - 24u;
         /* CREATESTRUCTA in read-only interpreted scratch memory. */
@@ -1211,12 +1311,17 @@ static const char *win_api(struct cpu *c, unsigned api, U32 *a)
         return 0;
     case API_SETCURSOR:
         /* NULL or the runtime default handle, only our own window. */
+#ifdef W32_WIDE_GUI
+        if(!window_live||destroying||(a[0]&&!cursor_known(a[0])))return "unsupported SetCursor";
+        if(!w32_window_cursor_kind(cursor_kind(a[0])))return "Nano-X cursor assignment failed";
+#else
         if(!window_live||destroying||(a[0]&&a[0]!=CURSOR_DEFAULT))
             return "unsupported SetCursor";
 #ifdef W32_NANOX
         if(!w32_window_cursor(a[0]==0))return "Nano-X cursor assignment failed";
 #else
         return "SetCursor: Nano-X backend unavailable";
+#endif
 #endif
         c->r[0]=cursor_value;cursor_value=a[0];return 0;
     case API_GETMESSAGE:
@@ -1233,7 +1338,14 @@ static const char *win_api(struct cpu *c, unsigned api, U32 *a)
         }
         if (!window_live || !visible || destroying) return "no active window";
         key=character=0;
-        if(pending_char) {m=WM_CHAR;key=pending_char;pending_char=0;}
+        if(pending_char) {
+#ifdef W32_WIDE_GUI
+            m=pending_char_message;pending_char_message=0;
+#else
+            m=WM_CHAR;
+#endif
+            key=pending_char;pending_char=0;
+        }
         else if(paint_pending&&!iconic) {
             m=WM_PAINT;
             next_paint_erase=paint_erase||initial_invalid;
@@ -1245,15 +1357,27 @@ static const char *win_api(struct cpu *c, unsigned api, U32 *a)
 #ifdef W32_NANOX
         else {
             do {
+#ifdef W32_WIDE_GUI
+                if(!w32_window_event(&m,&key,&character,&mods))return "Nano-X event failure";
+#else
                 if(!w32_window_event(&m,&key,&character))return "Nano-X event failure";
+#endif
             } while(m==WM_PAINT&&iconic);
             if(m==WM_PAINT){next_paint_erase=1;initial_invalid=0;}
         }
 #else
         else return "GetMessageA: Nano-X backend unavailable";
 #endif
-        last_msg=m; last_wp=key; last_lp=(m==WM_KEYDOWN||m==WM_CHAR)?1uL:0uL;
+        last_msg=m; last_wp=key;
+#ifdef W32_WIDE_GUI
+        last_lp=w32_key_lparam(m);
+#else
+        last_lp=(m==WM_KEYDOWN||m==WM_CHAR)?1uL:0uL;
+#endif
         last_char=character;
+#ifdef W32_WIDE_GUI
+        last_mods=mods;
+#endif
         w32(p,HWND_ONE); w32(p+4,last_msg); w32(p+8,last_wp); w32(p+12,last_lp);GUI_COMMIT(a[0],28);
         dispatchable=1;
         c->r[0] = 1;
@@ -1264,7 +1388,12 @@ static const char *win_api(struct cpu *c, unsigned api, U32 *a)
            r32(p+4)!=last_msg||r32(p+8)!=last_wp||r32(p+12)!=last_lp)
             return "unsupported TranslateMessage";
         c->r[0]=0;
+#ifdef W32_WIDE_GUI
+        if((last_msg==WM_KEYDOWN||last_msg==WM_SYSKEYDOWN)&&last_char&&!pending_char) {
+            pending_char_message=last_msg==WM_SYSKEYDOWN?WM_SYSCHAR:WM_CHAR;
+#else
         if(last_msg==WM_KEYDOWN&&last_char&&!pending_char) {
+#endif
             pending_char=last_char;last_char=0;c->r[0]=1;
         }
         return 0;
@@ -1370,7 +1499,7 @@ static const char *win_api(struct cpu *c, unsigned api, U32 *a)
         } else {
             if (!dc_extent(d,&width,&height) || mono_target(d) || a[1]>=width || a[2]>=height) return 0;
             if (api==API_EXTTEXTOUT) {
-                /* Restricted ETO_OPAQUE whole-row use, no lpDx array.
+                /* Wonderland's ETO_OPAQUE whole-row use, no lpDx array.
                  * Optional empty text is supported for erasing a row. */
                 if (a[3]!=2u || a[7] || a[6]>=sizeof buf) return 0;
                 p=GUI_IN(a[4],16);
