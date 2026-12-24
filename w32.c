@@ -47,13 +47,9 @@ typedef uint32_t U32;
 #define STACK_SIZE 2048u
 #define STACK_BASE 0x80000000uL
 #define SERVICE_TOKEN 0xffff0000uL
-#ifdef W32_WIDE_GUI
 /* Keep the interpreted callback sentinel disjoint from the growing
  * abstract service-token namespace. Neither is a native address. */
 #define CALLBACK_RETURN 0xfffff000uL
-#else
-#define CALLBACK_RETURN 0xffff0100uL
-#endif
 #define CREATE_BASE 0x90000000uL
 #define BUDGET 500000uL
 #define MAX_CALLBACKS 4
@@ -80,7 +76,7 @@ enum { API_EXIT, API_MESSAGE, API_MODULE, API_REGISTER, API_CREATE,
        API_OLDTEXTSIZE, API_TEXTCHARSET,
 #endif
        API_CHARNEXT, API_CHARPREV, API_STRCPYN, API_STRCMPI, API_STRCAT,
-       API_FILETITLE,
+       API_FILETITLE, API_DATEFORMAT, API_TIMEFORMAT,
        API_COUNT };
 typedef char api_tokens_disjoint[(4uL*API_COUNT<CALLBACK_RETURN-SERVICE_TOKEN)?1:-1];
 static struct api { const char *dll; const char *name; unsigned argc; U32 iat; } apis[API_COUNT] = {
@@ -180,7 +176,9 @@ static struct api { const char *dll; const char *name; unsigned argc; U32 iat; }
     {"KERNEL32.DLL","lstrcpynA",3,0},
     {"KERNEL32.DLL","lstrcmpiA",2,0},
     {"KERNEL32.DLL","lstrcatA",2,0},
-    {"COMDLG32.DLL","GetFileTitleA",3,0}
+    {"COMDLG32.DLL","GetFileTitleA",3,0},
+    {"KERNEL32.DLL","GetDateFormatA",6,0},
+    {"KERNEL32.DLL","GetTimeFormatA",6,0}
 #endif
 };
 #define P_EXEC 0x20000000uL
@@ -736,6 +734,61 @@ static const char *file_title_api(U32 *a,U32 *result)
         return "invalid GetFileTitleA destination or overlap";
     *result=0;
     return 0;
+}
+#include "date-time.h"
+static const char *datetime_fail(unsigned error)
+{
+#ifdef W32_WIDE_GUI
+    local_last_error=error;
+#else
+    (void)error;
+#endif
+    return 0;
+}
+static const char *datetime_api(unsigned api,U32 *a,U32 *result)
+{
+    U8 wire[16],pattern[DATE_PATTERN_CAP],out[DATE_TEXT_CAP];
+    struct date_fields f;
+    unsigned n=0,terminated,required,flags;
+    int is_time=api==API_TIMEFORMAT;
+    *result=0;
+    /* Only explicit English (US). No inferred user/system locale or clock. */
+    if(a[0]!=0x0409u||!a[2]||a[5]>0x7fffffffuL)return datetime_fail(87);
+    if(!ascii_span(a[2],16,P_READ)||!ascii_read(a[2],wire,16))
+        return "invalid date/time SYSTEMTIME span";
+    f.weekday=0;f.year=r16(wire);f.month=r16(wire+2);f.day=r16(wire+6);
+    f.hour=r16(wire+8);f.minute=r16(wire+10);f.second=r16(wire+12);f.millis=r16(wire+14);
+    if(is_time?!time_validate(&f):!date_validate(&f))return datetime_fail(87);
+    if(a[3]) {
+        if(a[1])return datetime_fail(1004);
+        if(!ascii_scan(a[3],pattern,DATE_PATTERN_CAP,&n,&terminated))
+            return "invalid bounded date/time pattern";
+        if(!terminated)return datetime_fail(87);
+    } else {
+        /* Fixed guest convention. A default request for explicit en-US never
+           consults an external configuration. LOCALE_NOUSEROVERRIDE may
+           accompany the supported default-pattern flags. */
+        if(a[1]&~(0x80000000uL|(is_time?15uL:3uL)))return datetime_fail(1004);
+        flags=(unsigned)(a[1]&15uL);
+        if(!is_time){
+            if(flags==3u)return datetime_fail(1004);
+            strcpy((char *)pattern,flags==2u?"dddd, MMMM d, yyyy":"M/d/yyyy");
+        } else {
+            pattern[0]=(flags&8u)?'H':'h';n=1;
+            if(!(flags&1u)){memcpy(pattern+n,":mm",3);n+=3;
+                if(!(flags&2u)){memcpy(pattern+n,":ss",3);n+=3;}}
+            if(!(flags&4u)){memcpy(pattern+n," tt",3);n+=3;}
+            pattern[n]=0;
+        }
+    }
+    required=date_render(is_time,&f,(char *)pattern,(char *)out);
+    if(!required)return datetime_fail(87);
+    if(!a[5]){*result=required;return 0;}
+    if(a[5]<required||!a[4])return datetime_fail(122);
+    if(!ascii_span(a[4],required,P_WRITE)||overlaps(a[4],required,a[2],16)||
+       (a[3]&&overlaps(a[4],required,a[3],n+1u))||
+       !ascii_write(a[4],out,required))return "invalid date/time destination or overlap";
+    *result=required;return 0;
 }
 static const char *string_api(unsigned api,U32 *a,U32 *result)
 {
@@ -1388,7 +1441,7 @@ static const char *win_api(struct cpu *c, unsigned api, U32 *a)
     case API_GLOBALFREE:
         c->r[0]=global_free(a[0]);return 0;
     case API_LASTERROR:
-        /* Errors from the supported process-owned heap APIs. */
+        /* Error status from supported process-owned heap and date/time APIs. */
         c->r[0]=local_last_error;return 0;
     case API_LOADACCEL:
         c->r[0]=0;
@@ -2544,6 +2597,7 @@ static const char *run_pe(U32 *result)
                 else if(api>=API_CHARNEXT&&api<=API_STRCAT)
                     error=ascii_api(api,args,&c.r[0]);
                 else if(api==API_FILETITLE)error=file_title_api(args,&c.r[0]);
+                else if(api==API_DATEFORMAT||api==API_TIMEFORMAT)error=datetime_api(api,args,&c.r[0]);
                 else if(api==API_WSPRINTF)
                     error=format_api(args[0],args[1],lastsp+12u,&c.r[0]);
                 else error=win_api(&c,api,args);

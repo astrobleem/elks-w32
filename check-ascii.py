@@ -12,7 +12,10 @@ for path,code,expected in (
     ('titleout.exe',127,'invalid GetFileTitleA destination or overlap'),
     ('titleovr.exe',127,'invalid GetFileTitleA destination or overlap'),
     ('titlelong.exe',127,'invalid bounded GetFileTitleA path'),
+    ('datefmt.exe',76,'ExitProcess(76)'),
+    ('datefin.exe',127,'invalid date/time SYSTEMTIME span'),
+    ('datefout.exe',127,'invalid date/time destination or overlap'),
 ):
     r=subprocess.run([runner,path],capture_output=True,text=True,timeout=5)
     assert r.returncode==code and expected in r.stdout+r.stderr,(path,r)
-print('10 bounded ASCII utility checks passed')
+print('13 bounded ASCII utility checks passed')
