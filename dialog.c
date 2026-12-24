@@ -21,7 +21,7 @@ extern BOOL WINAPI SetDlgItemTextA(HWND,int,const char*);
 extern int WINAPI lstrcmpA(const char*,const char*);
 static HINSTANCE module;
 static HWND owner,dialog,former,button,oldbutton;
-static unsigned phase,init,clicks,closes,destroyed,ncdestroyed,owner_commands;
+static unsigned phase,init,clicks,closes,destroyed,ncdestroyed,owner_commands,cancels;
 static char text[48];
 static void need(int ok,UINT n){if(!ok)ExitProcess(n);}
 static void label(HWND w,const char *want,unsigned n)
@@ -41,11 +41,17 @@ static LRESULT WINAPI dialogproc(HWND w,UINT m,WPARAM wp,LPARAM lp)
         return TRUE;
     }
     if(m==WM_COMMAND){
-        need(w==dialog&&(HWND)lp==GetFocus()&&GetDlgCtrlID((HWND)lp)==(int)wp,24);
+        need(w==dialog&&GetDlgCtrlID((HWND)lp)==(int)wp,24);
+        if(phase==3&&!cancels){
+            need(wp==2&&(HWND)lp!=button&&GetFocus()==button,53);
+            label(w,"Ready",5);need(SetDlgItemTextA(w,101,"Cancel key"),54);
+            label(w,"Cancel key",10);++cancels;return TRUE;
+        }
+        need((HWND)lp==GetFocus(),55);
         ++clicks;
         if(phase==3){
             need(wp==2&&(HWND)lp!=button,48);
-            label(w,"Ready",5);need(SetDlgItemTextA(w,101,"Keyboard"),49);
+            need(cancels==1,56);label(w,"Cancel key",10);need(SetDlgItemTextA(w,101,"Keyboard"),49);
             label(w,"Keyboard",8);phase=4;InvalidateRect(owner,NULL,FALSE);return TRUE;
         }
         need(wp==1&&(HWND)lp==button,50);
@@ -111,7 +117,7 @@ static LRESULT WINAPI proc(HWND w,UINT m,WPARAM wp,LPARAM lp)
         return 0;
     }
     if(m==WM_KEYDOWN&&wp==27){
-        need(phase==8&&init==2&&clicks==3&&closes==1&&owner_commands==3&&destroyed==2&&ncdestroyed==2,38);
+        need(phase==8&&init==2&&clicks==3&&cancels==1&&closes==1&&owner_commands==3&&destroyed==2&&ncdestroyed==2,38);
         DestroyWindow(w);return 0;
     }
     if(m==WM_DESTROY){

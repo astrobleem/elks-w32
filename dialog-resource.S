@@ -40,7 +40,11 @@ dlg_template:
 #else
     .long 0x80c80001,0
 #endif
+#ifdef DIALOG_EDIT
+    .word 4,184,50,132,70
+#else
     .word 3,184,50,132,66
+#endif
     .word 0,0,'F','i','n','d',' ','d','e','m','o',0
 .balign 4
     .long 0x50000000,0
@@ -50,13 +54,27 @@ dlg_template:
     .word 6,6,108,10,101
 #endif
     .word 0xffff,0x82
+#ifdef DIALOG_EDIT
+    .word 'F','i','n','d',' ','w','h','a','t',0
+#else
     .word 'A','c','t','u','a','l',' ','l','a','b','e','l',0
+#endif
     .word 0
+#ifdef DIALOG_EDIT
+.balign 4
+    .long 0x50810080,0
+    .word 6,20,120,14,102
+    .word 0xffff,0x81,'S','e','e','d',0,0
+#endif
 .balign 4
     .long 0x50010001,0
+#ifdef DIALOG_EDIT
+    .word 68,46,52,16,1
+    .word 0xffff,0x80,'F','i','n','d',' ','N','e','x','t',0
+#else
     .word 68,42,52,16,1
-    .word 0xffff,0x80
-    .word 'O','K',0
+    .word 0xffff,0x80,'O','K',0
+#endif
 #ifdef BAD_DLG_CREATION
     .word 2
 #else
@@ -64,7 +82,11 @@ dlg_template:
 #endif
     .balign 4
     .long 0x50010000,0
+#ifdef DIALOG_EDIT
+    .word 8,46,52,16,2
+#else
     .word 8,42,52,16,2
+#endif
     .word 0xffff,0x80
     .word 'C','a','n','c','e','l',0
     .word 0

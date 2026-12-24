@@ -1223,7 +1223,7 @@ static void close_window(void)
 }
 enum continuation { CB_DISPATCH, CB_NCCREATE, CB_CREATE, CB_SIZE, CB_SHOWSIZE, CB_UPDATE, CB_DEFAULT_CLOSE, CB_DESTROY, CB_NCDESTROY
 #ifdef W32_WIDE_GUI
-    , CB_ACCEL, CB_EDIT_UPDATE, CB_EDIT_CHANGE, CB_EDIT_LIMIT, CB_DLG_INIT, CB_DLG_ROUTE, CB_DLG_DISPATCH, CB_DLG_DESTROY, CB_DLG_NCDESTROY
+    , CB_ACCEL, CB_EDIT_UPDATE, CB_EDIT_CHANGE, CB_EDIT_LIMIT, CB_DLG_INIT, CB_DLG_ROUTE, CB_DLG_DISPATCH, CB_DLG_DESTROY, CB_DLG_NCDESTROY, CB_DLG_EDIT_UPDATE
 #endif
 };
 
@@ -1251,6 +1251,12 @@ static int start_dialog_callback(struct cpu *c,unsigned mode,U32 msg,U32 wp,U32 
 {
     unsigned h=w32_dialog_handle();
     return h&&dialog_proc&&start_owned_callback(c,dialog_proc,h,mode,msg,wp,lp);
+}
+static int start_dialog_edit_update(struct cpu *c,U32 handle)
+{
+    if(!w32_dialog_is_edit(handle)||dialog_destroying)return 0;
+    if(!start_dialog_callback(c,CB_DLG_EDIT_UPDATE,WM_COMMAND,((U32)EN_UPDATE<<16)|w32_dialog_control_id(handle),handle))return 0;
+    c->frames[c->depth-1u].value=handle;return 1;
 }
 #endif
 static const char *finish_callback(struct cpu *c)
@@ -1293,6 +1299,14 @@ static const char *finish_callback(struct cpu *c)
         if(w32_dialog_handle()&&w32_dialog_wants_show()&&!w32_dialog_show())
             return "Nano-X dialog show failed";
         c->r[0]=w32_dialog_handle();break;
+    case CB_DLG_EDIT_UPDATE:
+        c->r[0]=1;
+        if(w32_dialog_is_edit(frame.value)&&!dialog_destroying){
+            if(!w32_dialog_edit_redraw())return "Nano-X dialog EDIT redraw failed";
+            if(!start_dialog_callback(c,CB_DLG_ROUTE,WM_COMMAND,((U32)EN_CHANGE<<16)|w32_dialog_control_id(frame.value),frame.value))
+                return "cannot notify dialog EDIT change";
+        }
+        break;
     case CB_DLG_ROUTE:
         c->r[0]=1;break;
     case CB_DLG_DISPATCH:
@@ -1400,8 +1414,11 @@ static const char *win_api(struct cpu *c, unsigned api, U32 *a)
         c->r[0]=0;
         if(window_live&&!destroying&&!dialog_destroying&&w32_dialog_handle()&&a[0]==w32_dialog_handle()){
             if(api==API_DLGSETTEXT){
-                if(!a[2]||!guest_ansi(a[2],(char *)wire,sizeof wire))return 0;
-                c->r[0]=w32_dialog_set_text(a[1],(char *)wire)!=0;return 0;
+                wire[0]=0;
+                if(a[2]&&!guest_ansi(a[2],(char *)wire,sizeof wire))return 0;
+                pen=w32_dialog_set_text(a[1],(char *)wire);
+                if(pen==2)return start_dialog_edit_update(c,w32_dialog_item(a[1]))?0:"cannot notify dialog EDIT text";
+                c->r[0]=pen!=0;return 0;
             }
             if(api==API_DLGGETTEXT&&a[3]&&a[3]<=0x7fffffffuL){
                 const char *s=w32_dialog_text(a[1]);
@@ -1409,14 +1426,59 @@ static const char *win_api(struct cpu *c, unsigned api, U32 *a)
                 n=(unsigned)strlen(s);if((U32)n>=a[3])n=(unsigned)(a[3]-1uL);
                 p=GUI_OUT(a[2],n+1u);if(!p)return "invalid owned dialog text output";
                 memcpy(p,s,n);p[n]=0;GUI_COMMIT(a[2],n+1u);c->r[0]=n;
+                return 0;
             }
-            return 0;
+            if(api!=API_DLGSENDMESSAGE)return 0;
+            a[0]=w32_dialog_item(a[1]);
+            if(!w32_dialog_is_edit(a[0]))return 0;
+            a[1]=a[2];a[2]=a[3];a[3]=a[4];api=API_SENDMESSAGE;
+            goto dialog_edit_message;
         }
         if(!window_live||destroying||!edit_live||a[0]!=HWND_ONE||a[1]!=(U32)edit.id)return 0;
         if(api==API_DLGSETTEXT){a[3]=a[2];a[2]=0;a[1]=0x000cu;}
         else if(api==API_DLGGETTEXT){l=a[2];a[2]=a[3];a[3]=l;a[1]=0x000du;}
         else{a[1]=a[2];a[2]=a[3];a[3]=a[4];}
         a[0]=EDIT_HWND;api=API_SENDMESSAGE;
+    }
+    if(window_live&&!destroying&&!dialog_destroying&&w32_dialog_is_edit(a[0])){
+        if(api==API_GETTEXT){l=a[1];a[1]=0x000du;a[3]=l;api=API_SENDMESSAGE;}
+        else if(api==API_SETTEXT){a[3]=a[1];a[1]=0x000cu;a[2]=0;api=API_SENDMESSAGE;}
+        if(api==API_SENDMESSAGE){
+dialog_edit_message:
+            c->r[0]=0;
+            switch(a[1]){
+            case 0x000cu: /* WM_SETTEXT */
+                if(a[2])return 0;
+                wire[0]=0;
+                if(a[3]&&!guest_ansi(a[3],(char *)wire,sizeof wire))return 0;
+                if(w32_dialog_set_text(w32_dialog_control_id(a[0]),(char *)wire)!=2)return 0;
+                return start_dialog_edit_update(c,a[0])?0:"cannot notify dialog EDIT text";
+            case 0x000du: /* WM_GETTEXT */
+            case 0x000eu: /* WM_GETTEXTLENGTH */
+                {
+                    const char *s=w32_dialog_text(w32_dialog_control_id(a[0]));
+                    if(!s)return 0;
+                    n=(unsigned)strlen(s);
+                    if(a[1]==0x000eu){if(!a[2]&&!a[3])c->r[0]=n;return 0;}
+                    if(!a[2]||a[2]>0x7fffffffuL)return 0;
+                    if((U32)n>=a[2])n=(unsigned)(a[2]-1uL);
+                    p=GUI_OUT(a[3],n+1u);if(!p)return "invalid dialog EDIT output";
+                    memcpy(p,s,n);p[n]=0;GUI_COMMIT(a[3],n+1u);c->r[0]=n;return 0;
+                }
+            case 0x00b0u: /* EM_GETSEL */
+                {
+                    unsigned first,last;
+                    if(!w32_dialog_get_selection(a[0],&first,&last))return 0;
+                    if((a[2]&&!wide_guest_writable(a[2],4))||(a[3]&&!wide_guest_writable(a[3],4)))return "invalid dialog EDIT selection output";
+                    if(a[2]){w32(wire,first);GUI_COMMIT(a[2],4);}
+                    if(a[3]){w32(wire,last);GUI_COMMIT(a[3],4);}
+                    c->r[0]=((U32)last<<16)|first;return 0;
+                }
+            case 0x00b1u: /* EM_SETSEL */
+                return w32_dialog_set_selection(a[0],a[2],a[3])?0:"unsupported dialog EDIT selection";
+            default:return "unsupported dialog EDIT message";
+            }
+        }
     }
 #endif
 #ifdef W32_WIDE_GUI
@@ -1967,7 +2029,9 @@ static const char *win_api(struct cpu *c, unsigned api, U32 *a)
         memset(p,0,28);last_msg=m;last_wp=key;
 #ifdef W32_WIDE_GUI
         if(posted){last_wp=item.wp;last_lp=item.lp;}
-        else if(w32_dialog_handle()&&target==w32_dialog_handle()&&m==WM_COMMAND)last_lp=w32_dialog_event_child();
+        else if(w32_dialog_handle()&&target==w32_dialog_handle()&&m==WM_COMMAND){
+            last_lp=w32_dialog_event_child();last_wp|=(U32)w32_dialog_event_notification()<<16;
+        }
         else last_lp=m==WM_INITMENUPOPUP?(U32)(key-MENU_FIRST-1u):w32_key_lparam(m);
 #else
         last_lp=(m==WM_KEYDOWN||m==WM_CHAR)?1uL:0uL;
@@ -2027,6 +2091,8 @@ static const char *win_api(struct cpu *c, unsigned api, U32 *a)
         if(!dispatchable||!p||c->depth||r32(p)!=last_hwnd||r32(p+4)!=last_msg||
            r32(p+8)!=last_wp||r32(p+12)!=last_lp)return "invalid owned dialog message";
         dispatchable=0;
+        if(last_msg==WM_COMMAND&&(last_wp>>16)==EN_UPDATE&&w32_dialog_is_edit(last_lp))
+            return start_dialog_edit_update(c,last_lp)?0:"cannot notify dialog EDIT update";
         return start_dialog_callback(c,CB_DLG_ROUTE,last_msg,last_wp,last_lp)?0:"cannot route owned dialog message";
 #endif
     case API_DISPATCH:
@@ -2041,8 +2107,11 @@ static const char *win_api(struct cpu *c, unsigned api, U32 *a)
             return "unsupported DispatchMessageA";
         dispatchable=0;
 #ifdef W32_WIDE_GUI
-        if(w32_dialog_handle()&&last_hwnd==w32_dialog_handle()&&!dialog_destroying)
+        if(w32_dialog_handle()&&last_hwnd==w32_dialog_handle()&&!dialog_destroying){
+            if(last_msg==WM_COMMAND&&(last_wp>>16)==EN_UPDATE&&w32_dialog_is_edit(last_lp))
+                return start_dialog_edit_update(c,last_lp)?0:"cannot notify dialog EDIT update";
             return start_dialog_callback(c,CB_DLG_DISPATCH,last_msg,last_wp,last_lp)?0:"cannot dispatch owned dialog message";
+        }
         if(last_hwnd==EDIT_HWND) {
             c->r[0]=0;
             if(!edit_live)return "stale EDIT message";

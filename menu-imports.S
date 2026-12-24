@@ -44,6 +44,23 @@ GetFocus:
 .globl GetLastActivePopup
 GetLastActivePopup:
     jmp *iat_GetLastActivePopup
+#ifdef WITH_DIALOG_EDIT
+.globl SendDlgItemMessageA
+SendDlgItemMessageA:
+    jmp *iat_SendDlgItemMessageA
+.globl SendMessageA
+SendMessageA:
+    jmp *iat_SendMessageA
+.globl SetFocus
+SetFocus:
+    jmp *iat_SetFocus
+.globl GetWindowTextA
+GetWindowTextA:
+    jmp *iat_GetWindowTextA
+.globl SetWindowTextA
+SetWindowTextA:
+    jmp *iat_SetWindowTextA
+#endif
 #endif
 .globl GetMenu
 GetMenu:
@@ -142,6 +159,13 @@ ilt_USER32:
     .long api_SetDlgItemTextA-0x400000
     .long api_GetFocus-0x400000
     .long api_GetLastActivePopup-0x400000
+#ifdef WITH_DIALOG_EDIT
+    .long api_SendDlgItemMessageA-0x400000
+    .long api_SendMessageA-0x400000
+    .long api_SetFocus-0x400000
+    .long api_GetWindowTextA-0x400000
+    .long api_SetWindowTextA-0x400000
+#endif
 #endif
     .long api_GetMenu-0x400000
     .long api_GetSubMenu-0x400000
@@ -191,6 +215,13 @@ iat_GetDlgItemTextA: .long api_GetDlgItemTextA-0x400000
 iat_SetDlgItemTextA: .long api_SetDlgItemTextA-0x400000
 iat_GetFocus: .long api_GetFocus-0x400000
 iat_GetLastActivePopup: .long api_GetLastActivePopup-0x400000
+#ifdef WITH_DIALOG_EDIT
+iat_SendDlgItemMessageA: .long api_SendDlgItemMessageA-0x400000
+iat_SendMessageA: .long api_SendMessageA-0x400000
+iat_SetFocus: .long api_SetFocus-0x400000
+iat_GetWindowTextA: .long api_GetWindowTextA-0x400000
+iat_SetWindowTextA: .long api_SetWindowTextA-0x400000
+#endif
 #endif
 iat_GetMenu: .long api_GetMenu-0x400000
 iat_GetSubMenu: .long api_GetSubMenu-0x400000
@@ -248,6 +279,18 @@ api_GetFocus: .word 0
     .asciz "GetFocus"
 api_GetLastActivePopup: .word 0
     .asciz "GetLastActivePopup"
+#ifdef WITH_DIALOG_EDIT
+api_SendDlgItemMessageA: .word 0
+    .asciz "SendDlgItemMessageA"
+api_SendMessageA: .word 0
+    .asciz "SendMessageA"
+api_SetFocus: .word 0
+    .asciz "SetFocus"
+api_GetWindowTextA: .word 0
+    .asciz "GetWindowTextA"
+api_SetWindowTextA: .word 0
+    .asciz "SetWindowTextA"
+#endif
 #endif
 api_GetMenu: .word 0
     .asciz "GetMenu"

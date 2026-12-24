@@ -36,6 +36,18 @@ int main(void)
     b[second_item+8]=8;b[second_item+10]=6;assert(!dlg_parse(b,n,&d));memcpy(b,good,n);
     b[n-2]=1;assert(!dlg_parse(b,n,&d));memcpy(b,good,n);
     b[n]=1;assert(!dlg_parse(b,n+1,&d));b[n]=0;assert(dlg_parse(b,n+1,&d));
+    n=0;w32(0x80c80001UL);w32(0);w16(2);w16(100);w16(50);w16(132);w16(70);
+    w16(0);w16(0);str16("Find demo");
+    first_item=(n+3u)&~3u;
+    item(0x50810080UL,102,W32_DLG_EDIT,6,20,120,14,"");
+    second_item=(n+3u)&~3u;
+    item(0x50010001UL,1,W32_DLG_BUTTON,68,46,52,16,"Find");
+    memcpy(good,b,n);
+    assert(dlg_parse(b,n,&d)&&d.first_focus==0&&d.item[0].kind==W32_DLG_EDIT&&!d.item[0].text[0]);
+    for(i=0;i<n;++i)assert(!dlg_parse(b,i,&d));
+    b[first_item]|=4;assert(!dlg_parse(b,n,&d));memcpy(b,good,n); /* multiline rejected */
+    b[first_item]|=0x20;assert(!dlg_parse(b,n,&d));memcpy(b,good,n); /* password rejected */
+    b[second_item+20]=W32_DLG_EDIT;assert(!dlg_parse(b,n,&d));memcpy(b,good,n);
     puts("Standard bounded RT_DIALOG template, exact item/text decoding, truncated/malformed, bounds and style checks passed");
     return 0;
 }
