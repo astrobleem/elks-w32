@@ -1,5 +1,16 @@
 /* PE32 descriptors for the original scoreboard fixture. */
 .text
+#ifdef WITH_CREATEFONT
+.globl CreateFontA
+CreateFontA:
+    jmp *iat_CreateFontA
+.globl GetDC
+GetDC:
+    jmp *iat_GetDC
+.globl ReleaseDC
+ReleaseDC:
+    jmp *iat_ReleaseDC
+#endif
 #ifdef WITH_TABTEXT
 .globl TabbedTextOutA
 TabbedTextOutA:
@@ -128,6 +139,10 @@ ilt_KERNEL32:
     .long api_ExitProcess - 0x400000
     .long 0
 ilt_USER32:
+#ifdef WITH_CREATEFONT
+    .long api_GetDC-0x400000
+    .long api_ReleaseDC-0x400000
+#endif
     .long api_RegisterClassA - 0x400000
     .long api_CreateWindowExA - 0x400000
     .long api_ShowWindow - 0x400000
@@ -146,6 +161,9 @@ ilt_USER32:
 #endif
     .long 0
 ilt_GDI32:
+#ifdef WITH_CREATEFONT
+    .long api_CreateFontA-0x400000
+#endif
     .long api_TextOutA - 0x400000
     .long api_CreateSolidBrush - 0x400000
     .long api_DeleteObject - 0x400000
@@ -176,6 +194,10 @@ iat_ExitProcess:
     .long api_ExitProcess - 0x400000
     .long 0
 iat_USER32:
+#ifdef WITH_CREATEFONT
+iat_GetDC: .long api_GetDC-0x400000
+iat_ReleaseDC: .long api_ReleaseDC-0x400000
+#endif
 iat_RegisterClassA:
     .long api_RegisterClassA - 0x400000
 iat_CreateWindowExA:
@@ -208,6 +230,9 @@ iat_TabbedTextOutA:
 #endif
     .long 0
 iat_GDI32:
+#ifdef WITH_CREATEFONT
+iat_CreateFontA: .long api_CreateFontA-0x400000
+#endif
 iat_TextOutA:
     .long api_TextOutA - 0x400000
 iat_CreateSolidBrush:
@@ -250,6 +275,17 @@ iat_ExtTextOutA:
     .long api_ExtTextOutA - 0x400000
     .long 0
 .section .idata$6,"aw"
+#ifdef WITH_CREATEFONT
+api_GetDC: .word 0
+    .asciz "GetDC"
+    .align 2
+api_ReleaseDC: .word 0
+    .asciz "ReleaseDC"
+    .align 2
+api_CreateFontA: .word 0
+    .asciz "CreateFontA"
+    .align 2
+#endif
 api_GetModuleHandleA:
     .word 0
     .asciz "GetModuleHandleA"

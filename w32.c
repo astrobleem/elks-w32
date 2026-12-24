@@ -77,7 +77,7 @@ enum { API_EXIT, API_MESSAGE, API_MODULE, API_REGISTER, API_CREATE,
        API_DLGSETTEXT, API_DLGGETTEXT, API_DLGSENDMESSAGE,
        API_OLDTEXTSIZE, API_TEXTCHARSET,
        API_POSTMESSAGE, API_PEEKMESSAGE,
-       API_SCREENTOCLIENT, API_CHILDFROMPOINT, API_LASTPOPUP, API_MOVEWINDOW, API_ENABLEWINDOW, API_TABTEXT, API_GETWINDOWLONG, API_SETWINDOWLONG, API_SETLASTERROR, API_LOCALTIME, API_LOPEN, API_LREAD, API_LCLOSE, API_LLSEEK, API_LCREAT, API_LWRITE, API_FINDFIRST, API_FINDCLOSE, API_FOREGROUND, API_LOADICON,
+       API_SCREENTOCLIENT, API_CHILDFROMPOINT, API_LASTPOPUP, API_MOVEWINDOW, API_ENABLEWINDOW, API_TABTEXT, API_GETWINDOWLONG, API_SETWINDOWLONG, API_SETLASTERROR, API_LOCALTIME, API_LOPEN, API_LREAD, API_LCLOSE, API_LLSEEK, API_LCREAT, API_LWRITE, API_FINDFIRST, API_FINDCLOSE, API_FOREGROUND, API_LOADICON, API_CREATEFONT,
 #endif
        API_CHARNEXT, API_CHARPREV, API_STRCPYN, API_STRCMPI, API_STRCAT,
        API_FILETITLE, API_DATEFORMAT, API_TIMEFORMAT, API_LOCALEINFO,
@@ -195,7 +195,8 @@ static struct api { const char *dll; const char *name; unsigned argc; U32 iat; }
     {"KERNEL32.DLL","FindFirstFileA",2,0},
     {"KERNEL32.DLL","FindClose",1,0},
     {"USER32.DLL","SetForegroundWindow",1,0},
-    {"USER32.DLL","LoadIconA",2,0}
+    {"USER32.DLL","LoadIconA",2,0},
+    {"GDI32.DLL","CreateFontA",14,0}
 #endif
     ,{"USER32.DLL","CharNextA",1,0},
     {"USER32.DLL","CharPrevA",2,0},
@@ -1048,6 +1049,19 @@ static U32 selected_bitmap;
 static struct pen { unsigned used; U32 color; } pens[PEN_COUNT];
 struct gdi_dc { U32 pen, brush, x, y, font, text_color, bk_color; unsigned bk_mode,rop2; };
 static struct gdi_dc screen_dc, memory_dc, display_dc;
+#ifdef W32_WIDE_GUI
+#include "font-io.h"
+#endif
+static int font_kind(U32 h)
+{
+    if(h==STOCK_SYSTEM_FONT)return 0;
+    if(h==STOCK_SYSTEM_FIXED)return 1;
+#ifdef W32_WIDE_GUI
+    return w32_font_kind(h);
+#else
+    return -1;
+#endif
+}
 static void reset_dc(struct gdi_dc *d)
 {
     d->pen=STOCK_BLACK_PEN; d->brush=STOCK_WHITE_BRUSH; d->x=d->y=0;
@@ -1129,9 +1143,9 @@ static int pen_color(U32 h,U32 *c)
 }
 static int is_selected(U32 h)
 {
-    return ((painting||common_live)&&(screen_dc.pen==h||screen_dc.brush==h)) ||
-        (display_dc_live&&(display_dc.pen==h||display_dc.brush==h)) ||
-        (memdc_live&&(memory_dc.pen==h||memory_dc.brush==h));
+    return ((painting||common_live)&&(screen_dc.pen==h||screen_dc.brush==h||screen_dc.font==h)) ||
+        (display_dc_live&&(display_dc.pen==h||display_dc.brush==h||display_dc.font==h)) ||
+        (memdc_live&&(memory_dc.pen==h||memory_dc.brush==h||memory_dc.font==h));
 }
 #define WM_CREATE 1
 #define WM_DESTROY 2
@@ -1299,7 +1313,7 @@ static const char *tabbed_api(U32 *a,U32 *result)
             stops[i]=(unsigned)r32(p+4u*i);
         }
     }
-    fixed=d->font==STOCK_SYSTEM_FIXED;
+    fixed=font_kind(d->font);
     if(!w32_gdi_text_metrics(fixed,&fm)||fm.height>height-y||
        !tab_layout(fixed,text,n,x,origin,width,fm.average,fm.height,
                    stops,nstop,w32_gdi_text_size,&plan))return 0;
@@ -1363,13 +1377,15 @@ static const char *win_api(struct cpu *c, unsigned api, U32 *a)
 #else
         c->r[0]=0;return 0;
 #endif
+    case API_CREATEFONT:
+        return w32_font_create(a,&c->r[0]);
     case API_TEXTCHARSET:
-        /* Both exposed stock fonts map to the existing ANSI TEXTMETRIC
+        /* Both resident raster profiles map to the existing ANSI TEXTMETRIC
            convention, with only printable ASCII actually implemented. */
         c->r[0]=1; /* DEFAULT_CHARSET on failure */
         d=lookup_dc(a[0]);
 #ifdef W32_NANOX
-        if(d&&w32_gdi_text_metrics(d->font==STOCK_SYSTEM_FIXED,&fm))c->r[0]=0;
+        if(d&&w32_gdi_text_metrics(font_kind(d->font),&fm))c->r[0]=0;
 #endif
         return 0;
     case API_COMMANDLINE:
@@ -2071,16 +2087,16 @@ static const char *win_api(struct cpu *c, unsigned api, U32 *a)
         if (api==API_TEXTSIZE) {
             p=GUI_OUT(a[3],8);
             if (!p) return "invalid GetTextExtentPoint32A SIZE";
-            if (!w32_gdi_text_size(d->font==STOCK_SYSTEM_FIXED,buf,n,&tw,&th)) return 0;
+            if (!w32_gdi_text_size(font_kind(d->font),buf,n,&tw,&th)) return 0;
             w32(p,tw);w32(p+4,th);GUI_COMMIT(a[3],8);
         } else if (api==API_EXTTEXTOUT) {
-            if (n && (!w32_gdi_text_size(d->font==STOCK_SYSTEM_FIXED,buf,n,&tw,&th) ||
+            if (n && (!w32_gdi_text_size(font_kind(d->font),buf,n,&tw,&th) ||
                 a[1]<l || a[2]<t || !in_range(a[1],tw,r) || !in_range(a[2],th,b))) return 0;
             if (d==&memory_dc) w32_bitmap_fill((int)l,(int)t,(int)r,(int)b,d->bk_color);
             else w32_window_fill((int)l,(int)t,(int)r,(int)b,d->bk_color);
-            if (n && !w32_gdi_text(d==&memory_dc,d->font==STOCK_SYSTEM_FIXED,
+            if (n && !w32_gdi_text(d==&memory_dc,font_kind(d->font),
                 (int)a[1],(int)a[2],buf,n,d->text_color,d->bk_color,0)) return 0;
-        } else if (n && !w32_gdi_text(d==&memory_dc,d->font==STOCK_SYSTEM_FIXED,
+        } else if (n && !w32_gdi_text(d==&memory_dc,font_kind(d->font),
             (int)a[1],(int)a[2],buf,n,d->text_color,d->bk_color,d->bk_mode==OPAQUE)) return 0;
 #else
         (void)tw;(void)th;
@@ -2095,7 +2111,7 @@ static const char *win_api(struct cpu *c, unsigned api, U32 *a)
         p=GUI_OUT(a[1],56);
         if (!p) return "invalid GetTextMetricsA TEXTMETRIC";
 #ifdef W32_NANOX
-        if (!w32_gdi_text_metrics(d->font==STOCK_SYSTEM_FIXED,&fm)) return 0;
+        if (!w32_gdi_text_metrics(font_kind(d->font),&fm)) return 0;
         memset(p,0,56);
         w32(p,fm.height);w32(p+4,fm.ascent);w32(p+8,fm.height-fm.ascent);
         w32(p+16,fm.leading);w32(p+20,fm.average);w32(p+24,fm.maximum);w32(p+28,400);
@@ -2171,6 +2187,9 @@ static const char *win_api(struct cpu *c, unsigned api, U32 *a)
     case API_DELETEOBJECT:
         c->r[0]=0;
         if (is_selected(a[0])) return 0;
+#ifdef W32_WIDE_GUI
+        if(w32_font_delete(a[0])){c->r[0]=1;return 0;}
+#endif
         if (a[0]>=PEN_BASE && a[0]<PEN_BASE+PEN_COUNT &&
             pens[(unsigned)(a[0]-PEN_BASE)].used) {
             pens[(unsigned)(a[0]-PEN_BASE)].used=0;c->r[0]=1;
@@ -2222,9 +2241,10 @@ static const char *win_api(struct cpu *c, unsigned api, U32 *a)
         c->r[0]=0;
         d=lookup_dc(a[0]);
         if (!d) return 0;
-        if (a[1]==STOCK_SYSTEM_FONT || a[1]==STOCK_SYSTEM_FIXED) {
+        pen=font_kind(a[1]);
+        if (pen>=0) {
 #ifdef W32_NANOX
-            if (!w32_gdi_font(a[1]==STOCK_SYSTEM_FIXED)) return 0;
+            if (!w32_gdi_font(pen)) return 0;
 #endif
             c->r[0]=d->font;d->font=a[1];return 0;
         }
@@ -2435,7 +2455,7 @@ static const char *win_api(struct cpu *c, unsigned api, U32 *a)
 static const char *run_pe(U32 *result)
 {
     struct cpu c;
-    U32 x,y,z,addr,op,m,args[12],ret,burst=0;
+    U32 x,y,z,addr,op,m,args[14],ret,burst=0;
 #if !defined(W32_ELKS_WIDE) || defined(W32_WIDE_GUI)
     U32 lastsp;
     const char *error;
@@ -2658,6 +2678,7 @@ static const char *run_pe(U32 *result)
                 if(index==2&&!push(&c.r[4],c.pc))return "guest stack limit exceeded";
 #endif
                 n=apis[api].argc;
+                if(n>sizeof args/sizeof args[0])return "imported API argument count exceeds limit";
 #ifdef W32_ELKS_WIDE
                 p=wide_stack_bytes(c.r[4],4u*(n+1u));
 #else
@@ -2838,6 +2859,7 @@ int main(int argc, char **argv)
     close_window();
 #endif
 #ifdef W32_WIDE_GUI
+    w32_font_release_all();
     global_release_all();
     local_release_all();
     if(!w32_files_release()){release_sections();fprintf(stderr,"w32: file capability close failed\n");return 128;}
