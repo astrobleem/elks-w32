@@ -80,6 +80,7 @@ enum { API_EXIT, API_MESSAGE, API_MODULE, API_REGISTER, API_CREATE,
        API_OLDTEXTSIZE, API_TEXTCHARSET,
 #endif
        API_CHARNEXT, API_CHARPREV, API_STRCPYN, API_STRCMPI, API_STRCAT,
+       API_FILETITLE,
        API_COUNT };
 typedef char api_tokens_disjoint[(4uL*API_COUNT<CALLBACK_RETURN-SERVICE_TOKEN)?1:-1];
 static struct api { const char *dll; const char *name; unsigned argc; U32 iat; } apis[API_COUNT] = {
@@ -178,7 +179,8 @@ static struct api { const char *dll; const char *name; unsigned argc; U32 iat; }
     {"USER32.DLL","CharPrevA",2,0},
     {"KERNEL32.DLL","lstrcpynA",3,0},
     {"KERNEL32.DLL","lstrcmpiA",2,0},
-    {"KERNEL32.DLL","lstrcatA",2,0}
+    {"KERNEL32.DLL","lstrcatA",2,0},
+    {"COMDLG32.DLL","GetFileTitleA",3,0}
 #endif
 };
 #define P_EXEC 0x20000000uL
@@ -700,6 +702,40 @@ static const char *ascii_api(unsigned api,U32 *a,U32 *result)
         *result=a[0];return 0;
     }
     return "unsupported bounded ASCII API";
+}
+/* The local display-title convention always includes extensions. This only
+ * examines an ASCII string; no filesystem, device/UNC paths, or shell lookup.
+ * Keep the Win32 WORD capacity and signed short result semantics. */
+static const char *file_title_api(U32 *a,U32 *result)
+{
+    U8 path[ASCII_CAP];
+    unsigned n,base=0,i,c,required,capacity=(unsigned)(a[2]&0xffffuL);
+    *result=0xffffffffuL;
+    if(!ascii_full(a[0],path,&n))return "invalid bounded GetFileTitleA path";
+    if(!n)return 0;
+    if(n>=2&&path[1]==':') {
+        c=ascii_fold(path[0]);
+        if(c<'a'||c>'z')return 0;
+        base=2;
+    }
+    /* A drive-relative name and single rooted separator are permitted.
+       Doubled leading separators (UNC or device namespaces) are not. */
+    if(base+1u<n&&(path[base]=='/'||path[base]=='\\')&&
+       (path[base+1u]=='/'||path[base+1u]=='\\'))return 0;
+    for(i=base;i<n;++i) {
+        c=path[i];
+        if(c=='/'||c=='\\'){base=i+1u;continue;}
+        if(c<32u||c>126u||c=='<'||c=='>'||c==':'||c=='"'||
+           c=='|'||c=='?'||c=='*')return 0;
+    }
+    if(base==n||path[n-1u]==' '||path[n-1u]=='.')return 0;
+    required=n-base+1u;
+    if(capacity<required){*result=required;return 0;}
+    if(!ascii_span(a[1],required,P_WRITE)||overlaps(a[1],required,a[0],n+1u)||
+       !ascii_write(a[1],path+base,required))
+        return "invalid GetFileTitleA destination or overlap";
+    *result=0;
+    return 0;
 }
 static const char *string_api(unsigned api,U32 *a,U32 *result)
 {
@@ -2297,6 +2333,8 @@ static const char *run_pe(U32 *result)
             if (!fetch(&c.pc,4,&c.r[(unsigned)op-0xb8u])) return "truncated MOV immediate";
         } else if (op>=0x91&&op<=0x97) {
             index=(unsigned)op&7u;x=c.r[0];c.r[0]=c.r[index];c.r[index]=x;
+        } else if(op==0x98) { /* CWDE: sign-extend AX into EAX, flags unchanged */
+            x=c.r[0]&65535u;c.r[0]=(x&0x8000u)?x|0xffff0000uL:x;
         } else if(op==0x99) {
             c.r[2]=(c.r[0]>>31)?0xffffffffuL:0;
         } else if(op==0x66) {
@@ -2505,6 +2543,7 @@ static const char *run_pe(U32 *result)
                     error=string_api(api,args,&c.r[0]);
                 else if(api>=API_CHARNEXT&&api<=API_STRCAT)
                     error=ascii_api(api,args,&c.r[0]);
+                else if(api==API_FILETITLE)error=file_title_api(args,&c.r[0]);
                 else if(api==API_WSPRINTF)
                     error=format_api(args[0],args[1],lastsp+12u,&c.r[0]);
                 else error=win_api(&c,api,args);

@@ -8,7 +8,11 @@ for path,code,expected in (
     ('ascii-copy.exe',127,'invalid lstrcpynA destination or overlap'),
     ('ascii-overlap.exe',127,'invalid lstrcatA destination or overlap'),
     ('ascii-large.exe',127,'invalid bounded ASCII navigation string'),
+    ('title.exe',75,'ExitProcess(75)'),
+    ('titleout.exe',127,'invalid GetFileTitleA destination or overlap'),
+    ('titleovr.exe',127,'invalid GetFileTitleA destination or overlap'),
+    ('titlelong.exe',127,'invalid bounded GetFileTitleA path'),
 ):
     r=subprocess.run([runner,path],capture_output=True,text=True,timeout=5)
     assert r.returncode==code and expected in r.stdout+r.stderr,(path,r)
-print('6 bounded ASCII utility checks passed')
+print('10 bounded ASCII utility checks passed')
