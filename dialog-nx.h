@@ -13,10 +13,13 @@ int w32_dialog_set_focus(unsigned handle);
 int w32_dialog_visible(void);
 int w32_dialog_wants_show(void);
 int w32_dialog_show(void);
+/* Modal loop returns a genuine owned control event only. */
+int w32_dialog_modal_event(uint32_t *msg,uint32_t *wp,uint32_t *lp);
 int w32_dialog_hide(void);
 void w32_dialog_close(void);
 uint32_t w32_dialog_control_id(uint32_t handle);
 unsigned w32_dialog_item(uint32_t id);
+unsigned w32_dialog_cancel_item(void);
 unsigned w32_dialog_is_edit(uint32_t handle);
 int w32_dialog_set_selection(uint32_t handle,uint32_t first,uint32_t last);
 int w32_dialog_get_selection(uint32_t handle,unsigned *first,unsigned *last);

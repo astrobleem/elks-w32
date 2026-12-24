@@ -47,6 +47,17 @@ _lwrite:
     jmp *iat__lwrite
 #endif
 #endif
+#ifdef WITH_MODAL
+.globl DialogBoxParamA
+DialogBoxParamA:
+    jmp *iat_DialogBoxParamA
+.globl EndDialog
+EndDialog:
+    jmp *iat_EndDialog
+.globl GetDlgItem
+GetDlgItem:
+    jmp *iat_GetDlgItem
+#endif
 #ifdef WITH_DIALOG
 .globl CreateDialogParamA
 CreateDialogParamA:
@@ -212,6 +223,11 @@ ilt_USER32:
     .long api_GetSystemMenu-0x400000
 #endif
 #ifdef WITH_DIALOG
+#ifdef WITH_MODAL
+    .long api_DialogBoxParamA-0x400000
+    .long api_EndDialog-0x400000
+    .long api_GetDlgItem-0x400000
+#endif
     .long api_CreateDialogParamA-0x400000
     .long api_IsDialogMessageA-0x400000
     .long api_GetDlgCtrlID-0x400000
@@ -296,6 +312,11 @@ iat_LoadIconA: .long api_LoadIconA-0x400000
 iat_GetSystemMenu: .long api_GetSystemMenu-0x400000
 #endif
 #ifdef WITH_DIALOG
+#ifdef WITH_MODAL
+iat_DialogBoxParamA: .long api_DialogBoxParamA-0x400000
+iat_EndDialog: .long api_EndDialog-0x400000
+iat_GetDlgItem: .long api_GetDlgItem-0x400000
+#endif
 iat_CreateDialogParamA: .long api_CreateDialogParamA-0x400000
 iat_IsDialogMessageA: .long api_IsDialogMessageA-0x400000
 iat_GetDlgCtrlID: .long api_GetDlgCtrlID-0x400000
@@ -383,6 +404,14 @@ api_GetSystemMenu: .word 0
     .asciz "GetSystemMenu"
 #endif
 #ifdef WITH_DIALOG
+#ifdef WITH_MODAL
+api_DialogBoxParamA: .word 0
+    .asciz "DialogBoxParamA"
+api_EndDialog: .word 0
+    .asciz "EndDialog"
+api_GetDlgItem: .word 0
+    .asciz "GetDlgItem"
+#endif
 api_CreateDialogParamA: .word 0
     .asciz "CreateDialogParamA"
 api_IsDialogMessageA: .word 0

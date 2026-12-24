@@ -528,6 +528,11 @@ unsigned w32_dialog_item(uint32_t id)
 {
     unsigned i=id_index(id);return i==W32_DLG_ITEMS?0:token+1u+i;
 }
+unsigned w32_dialog_cancel_item(void)
+{
+    unsigned i=id_index(2u);
+    return i<W32_DLG_ITEMS&&model.item[i].kind==W32_DLG_BUTTON&&!control_disabled[i]?token+1u+i:0;
+}
 unsigned w32_dialog_is_edit(uint32_t handle)
 {
     return token&&entry_item<W32_DLG_ITEMS&&handle==token+1u+entry_item;
@@ -673,4 +678,28 @@ int w32_dialog_event(const GR_EVENT *e,unsigned *msg,unsigned *wp,unsigned *targ
         }
     }else return 1;
     *target=token;*msg=0x0111u;*wp=model.item[i].id;last_child=token+1u+i;return 2;
+}
+
+/* Same owned widget events as the modeless path, but the synchronous
+ * modal loop never delivers input to the parent. Reclaim keyboard focus
+ * only from our own parent/EDIT, not from unrelated native windows. */
+int w32_dialog_modal_event(uint32_t *msg,uint32_t *wp,uint32_t *lp)
+{
+    GR_EVENT ev;
+    unsigned m,w,target;
+    int k;
+    if(!token||!shown)return 0;
+    for(;;){
+        GrGetNextEvent(&ev);
+        if(ev.type==GR_EVENT_TYPE_ERROR||ev.type==GR_EVENT_TYPE_NONE)return 0;
+        k=w32_dialog_event(&ev,&m,&w,&target);
+        if(k<0)return 0;
+        if(k==2){
+            if(target!=token)return 0;
+            *msg=m;*wp=w;*lp=0;
+            if(m==0x0111u){*wp|=(uint32_t)last_note<<16;*lp=last_child;}
+            return 1;
+        }
+        if(!k&&w32_window_focus()&&!w32_dialog_set_focus(token+1u+focus_item))return 0;
+    }
 }

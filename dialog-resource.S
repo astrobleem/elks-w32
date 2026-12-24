@@ -45,7 +45,11 @@ dlg_template:
 #else
     .word 3,184,50,132,66
 #endif
+#ifdef MODAL_DIALOG
+    .word 0,0,'M','o','d','a','l',' ','i','n','p','u','t',0
+#else
     .word 0,0,'F','i','n','d',' ','d','e','m','o',0
+#endif
 .balign 4
     .long 0x50000000,0
 #ifdef BAD_DLG_BOUND
@@ -54,7 +58,9 @@ dlg_template:
     .word 6,6,108,10,101
 #endif
     .word 0xffff,0x82
-#ifdef DIALOG_EDIT
+#ifdef MODAL_DIALOG
+    .word 'E','n','t','e','r',' ','v','a','l','u','e',0
+#elif defined(DIALOG_EDIT)
     .word 'F','i','n','d',' ','w','h','a','t',0
 #else
     .word 'A','c','t','u','a','l',' ','l','a','b','e','l',0
@@ -70,7 +76,11 @@ dlg_template:
     .long 0x50010001,0
 #ifdef DIALOG_EDIT
     .word 68,46,52,16,1
+#ifdef MODAL_DIALOG
+    .word 0xffff,0x80,'O','K',0
+#else
     .word 0xffff,0x80,'F','i','n','d',' ','N','e','x','t',0
+#endif
 #else
     .word 68,42,52,16,1
     .word 0xffff,0x80,'O','K',0

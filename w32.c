@@ -77,7 +77,7 @@ enum { API_EXIT, API_MESSAGE, API_MODULE, API_REGISTER, API_CREATE,
        API_DLGSETTEXT, API_DLGGETTEXT, API_DLGSENDMESSAGE,
        API_OLDTEXTSIZE, API_TEXTCHARSET,
        API_POSTMESSAGE, API_PEEKMESSAGE,
-       API_SCREENTOCLIENT, API_CHILDFROMPOINT, API_LASTPOPUP, API_MOVEWINDOW, API_ENABLEWINDOW, API_TABTEXT, API_GETWINDOWLONG, API_SETWINDOWLONG, API_SETLASTERROR, API_LOCALTIME, API_LOPEN, API_LREAD, API_LCLOSE, API_LLSEEK, API_LCREAT, API_LWRITE, API_FINDFIRST, API_FINDCLOSE, API_FOREGROUND, API_LOADICON, API_CREATEFONT, API_OPENCLIP, API_CLOSECLIP, API_CLIPFORMAT, API_REGMSG, API_GETSYSMENU, API_GETPROFILE, API_CREATEDIALOG, API_ISDIALOG, API_FINDTEXT, API_COMMDLGERROR, API_OPENFILEDIALOG, API_SAVEFILEDIALOG, API_SHELLABOUT,
+       API_SCREENTOCLIENT, API_CHILDFROMPOINT, API_LASTPOPUP, API_MOVEWINDOW, API_ENABLEWINDOW, API_TABTEXT, API_GETWINDOWLONG, API_SETWINDOWLONG, API_SETLASTERROR, API_LOCALTIME, API_LOPEN, API_LREAD, API_LCLOSE, API_LLSEEK, API_LCREAT, API_LWRITE, API_FINDFIRST, API_FINDCLOSE, API_FOREGROUND, API_LOADICON, API_CREATEFONT, API_OPENCLIP, API_CLOSECLIP, API_CLIPFORMAT, API_REGMSG, API_GETSYSMENU, API_GETPROFILE, API_CREATEDIALOG, API_ISDIALOG, API_FINDTEXT, API_COMMDLGERROR, API_OPENFILEDIALOG, API_SAVEFILEDIALOG, API_SHELLABOUT, API_DIALOGBOX, API_ENDDIALOG, API_GETDLGITEM,
 #endif
        API_CHARNEXT, API_CHARPREV, API_STRCPYN, API_STRCMPI, API_STRCAT,
        API_FILETITLE, API_DATEFORMAT, API_TIMEFORMAT, API_LOCALEINFO,
@@ -209,7 +209,10 @@ static struct api { const char *dll; const char *name; unsigned argc; U32 iat; }
     {"COMDLG32.DLL","CommDlgExtendedError",0,0},
     {"COMDLG32.DLL","GetOpenFileNameA",1,0},
     {"COMDLG32.DLL","GetSaveFileNameA",1,0},
-    {"SHELL32.DLL","ShellAboutA",4,0}
+    {"SHELL32.DLL","ShellAboutA",4,0},
+    {"USER32.DLL","DialogBoxParamA",5,0},
+    {"USER32.DLL","EndDialog",2,0},
+    {"USER32.DLL","GetDlgItem",2,0}
 #endif
     ,{"USER32.DLL","CharNextA",1,0},
     {"USER32.DLL","CharPrevA",2,0},
@@ -1016,7 +1019,8 @@ static struct post_queue posts;
 static unsigned posted_before_char;
 /* Independent opaque 32-bit values: never addresses used by the host. */
 static U32 parent_user_data,edit_user_data,dialog_proc;
-static unsigned dialog_destroying;
+static unsigned dialog_destroying,modal_active,modal_ending,modal_focus;
+static U32 modal_result;
 #include "dialog-nx.h"
 #include "find-io.h"
 #include "filepick-io.h"
@@ -1036,12 +1040,10 @@ static struct brush { unsigned used; U32 color; } brushes[BRUSH_COUNT];
 #define DISPLAY_DC 5uL
 #define BMP_STOCK 0x200uL
 #define BMP_ONE 0x201uL
-#define BMP_LIMIT 64u
+#include "mono-surface.h"
 #define SRCCOPY 0x00cc0020uL
 #define SRCINVERT 0x00660046uL
 static unsigned memdc_live, bitmap_live, bitmapw, bitmaph, bitmap_mono;
-#define MONO_STRIDE (BMP_LIMIT/8u)
-static U8 mono_bits[BMP_LIMIT*MONO_STRIDE];
 static U32 selected_bitmap;
 #define PEN_BASE 0x110uL
 #define PEN_COUNT 4u
@@ -1100,38 +1102,9 @@ static int mono_target(struct gdi_dc *d)
     return d==&memory_dc&&memdc_live&&bitmap_live&&bitmap_mono&&selected_bitmap==BMP_ONE;
 }
 
-#ifdef W32_NANOX
-static unsigned mono_get(unsigned x,unsigned y)
-{
-    return (mono_bits[y*MONO_STRIDE+(x>>3)]>>(7u-(x&7u)))&1u;
-}
-#endif
-static void mono_put(unsigned x,unsigned y,unsigned bit,int xor_mode)
-{
-    U8 *p=&mono_bits[y*MONO_STRIDE+(x>>3)],mask=(U8)(128u>>(x&7u));
-    if(xor_mode){if(bit)*p^=mask;}
-    else if(bit)*p|=mask;
-    else *p&=(U8)~mask;
-}
 static int mono_binary(U32 color)
 {
     return color==0||color==0xffffffuL;
-}
-static void mono_fill(unsigned x,unsigned y,unsigned w,unsigned h,unsigned bit,int xor_mode)
-{
-    unsigned j,k;
-    for(j=y;j<y+h;++j)for(k=x;k<x+w;++k)mono_put(k,j,bit,xor_mode);
-}
-static void mono_line(int x,int y,int tx,int ty,unsigned bit,int xor_mode)
-{
-    int dx=tx>x?tx-x:x-tx,dy=ty>y?ty-y:y-ty;
-    int sx=x<tx?1:-1,sy=y<ty?1:-1,err=dx-dy,e2;
-    while(x!=tx||y!=ty) {
-        mono_put((unsigned)x,(unsigned)y,bit,xor_mode);
-        e2=2*err;
-        if(e2>-dy){err-=dy;x+=sx;}
-        if(e2<dx){err+=dx;y+=sy;}
-    }
 }
 static int dc_extent(struct gdi_dc *d,unsigned *w,unsigned *h)
 {
@@ -1193,21 +1166,6 @@ static int is_selected(U32 h)
 
 #ifdef W32_NANOX
 #include "window-nx.h"
-/* Win32 mono-to-color conversion maps bit 0 to destination text color
- * and bit 1 to destination background color. Use bounded real client
- * spans, never address the desktop or an unallocated Nano-X drawable. */
-static void mono_blt(unsigned x,unsigned y,unsigned w,unsigned h,unsigned sx,unsigned sy,
-                     U32 fg,U32 bg,int xor_mode)
-{
-    unsigned j,k,start,bit;
-    for(j=0;j<h;++j) {
-        for(k=0;k<w;) {
-            start=k;bit=mono_get(sx+k,sy+j);
-            do{++k;}while(k<w&&mono_get(sx+k,sy+j)==bit);
-            w32_gdi_patblt(0,(int)(x+start),(int)(y+j),(int)(k-start),1,bit?bg:fg,xor_mode);
-        }
-    }
-}
 #endif
 static void close_window(void)
 {
@@ -1222,7 +1180,7 @@ static void close_window(void)
     last_mods=pending_char_message=last_hwnd=pending_char_hwnd=pending_char_mods=0;
     posts.head=posts.count=posted_before_char=0;
     class_menu.count=0;edit_live=edit_ever=0;edit_undo_clear();sysmenu_reset();
-    parent_user_data=edit_user_data=dialog_proc=0;dialog_destroying=0;w32_find_clear();
+    parent_user_data=edit_user_data=dialog_proc=0;dialog_destroying=modal_active=modal_ending=modal_focus=0;modal_result=0;w32_find_clear();
 #endif
     painting = 0; timer_period=0;common_live=display_dc_live=0;
     memdc_live=bitmap_live=bitmapw=bitmaph=bitmap_mono=0;
@@ -1230,7 +1188,7 @@ static void close_window(void)
 }
 enum continuation { CB_DISPATCH, CB_NCCREATE, CB_CREATE, CB_SIZE, CB_SHOWSIZE, CB_UPDATE, CB_DEFAULT_CLOSE, CB_DESTROY, CB_NCDESTROY
 #ifdef W32_WIDE_GUI
-    , CB_ACCEL, CB_EDIT_UPDATE, CB_EDIT_CHANGE, CB_EDIT_LIMIT, CB_DLG_INIT, CB_DLG_ROUTE, CB_DLG_DISPATCH, CB_DLG_DESTROY, CB_DLG_NCDESTROY, CB_DLG_EDIT_UPDATE, CB_FIND_OWNER_CLOSE
+    , CB_ACCEL, CB_EDIT_UPDATE, CB_EDIT_CHANGE, CB_EDIT_LIMIT, CB_DLG_INIT, CB_DLG_ROUTE, CB_DLG_DISPATCH, CB_DLG_DESTROY, CB_DLG_NCDESTROY, CB_DLG_EDIT_UPDATE, CB_FIND_OWNER_CLOSE, CB_MODAL_INIT, CB_MODAL_ROUTE, CB_MODAL_UPDATE
 #endif
 };
 
@@ -1264,6 +1222,23 @@ static int start_dialog_edit_update(struct cpu *c,U32 handle)
     if(!w32_dialog_is_edit(handle)||dialog_destroying)return 0;
     if(!start_dialog_callback(c,CB_DLG_EDIT_UPDATE,WM_COMMAND,((U32)EN_UPDATE<<16)|w32_dialog_control_id(handle),handle))return 0;
     c->frames[c->depth-1u].value=handle;return 1;
+}
+/* One suspended DialogBoxParam call. Every callback is entered through
+ * the same interpreted stdcall frame, never a native function pointer. */
+static const char *modal_next(struct cpu *c)
+{
+    U32 msg,wp,lp;
+    unsigned mode=CB_MODAL_ROUTE;
+    if(!modal_ending){
+        if(!w32_dialog_modal_event(&msg,&wp,&lp)){modal_result=0xffffffffuL;modal_ending=1;}
+        else{
+            if(msg==WM_COMMAND&&(wp>>16)==EN_UPDATE&&w32_dialog_is_edit(lp))mode=CB_MODAL_UPDATE;
+            if(!start_dialog_callback(c,mode,msg,wp,lp))return "cannot route modal dialog message";
+            c->frames[c->depth-1u].value=lp;return 0;
+        }
+    }
+    dialog_destroying=1;
+    return start_dialog_callback(c,CB_DLG_DESTROY,WM_DESTROY,0,0)?0:"cannot notify modal dialog destruction";
 }
 static const char *notify_find(struct cpu *c,U32 event,unsigned owner_close)
 {
@@ -1318,13 +1293,34 @@ static const char *finish_callback(struct cpu *c)
         c->r[0] = 1;
         break;
 #ifdef W32_WIDE_GUI
+    case CB_MODAL_INIT:
+        if(!modal_ending){
+            if((c->r[0]&&!w32_dialog_set_focus(w32_dialog_first_focus()))||!w32_dialog_show()){
+                modal_result=0xffffffffuL;modal_ending=1;
+            }
+        }
+        return modal_next(c);
+    case CB_MODAL_UPDATE:
+        if(!modal_ending&&w32_dialog_is_edit(frame.value)){
+            if(!w32_dialog_edit_redraw()||
+               !start_dialog_callback(c,CB_MODAL_ROUTE,WM_COMMAND,((U32)EN_CHANGE<<16)|w32_dialog_control_id(frame.value),frame.value))
+                return "cannot notify modal EDIT change";
+            return 0;
+        }
+        return modal_next(c);
+    case CB_MODAL_ROUTE:
+        /* Default caption-close posts the same IDCANCEL command as the
+         * existing real Cancel button. The guest procedure must end it. */
+        if(!modal_ending&&frame.msg==WM_CLOSE&&!c->r[0])
+            return start_dialog_callback(c,CB_MODAL_ROUTE,WM_COMMAND,2,w32_dialog_cancel_item())?0:"cannot route modal Cancel";
+        return modal_next(c);
     case CB_DLG_INIT:
         if(w32_dialog_handle()&&w32_dialog_wants_show()&&!w32_dialog_show())
             return "Nano-X dialog show failed";
         c->r[0]=w32_dialog_handle();break;
     case CB_DLG_EDIT_UPDATE:
         c->r[0]=1;
-        if(w32_dialog_is_edit(frame.value)&&!dialog_destroying){
+        if(w32_dialog_is_edit(frame.value)&&!dialog_destroying&&!modal_ending){
             if(!w32_dialog_edit_redraw())return "Nano-X dialog EDIT redraw failed";
             if(!start_dialog_callback(c,CB_DLG_ROUTE,WM_COMMAND,((U32)EN_CHANGE<<16)|w32_dialog_control_id(frame.value),frame.value))
                 return "cannot notify dialog EDIT change";
@@ -1342,6 +1338,11 @@ static const char *finish_callback(struct cpu *c)
         c->frames[c->depth-1u].value=frame.value;break;
     case CB_DLG_NCDESTROY:
         w32_dialog_close();dialog_proc=0;dialog_destroying=0;c->r[0]=1;
+        if(modal_active){
+            modal_active=modal_ending=0;c->r[0]=modal_result;
+            if(modal_focus)w32_window_set_focus(modal_focus);
+            modal_focus=0;paint_pending=paint_erase=1;return 0;
+        }
         if(frame.value&&!start_callback(c,CB_DESTROY,WM_DESTROY,0,0))return "cannot notify owner destruction";
         break;
     case CB_ACCEL:
@@ -1709,7 +1710,7 @@ dialog_edit_message:
     case API_FOREGROUND:
         c->r[0]=0;
         if(window_live&&visible&&!iconic&&!destroying&&!common_live&&
-           !painting&&a[0]==HWND_ONE)c->r[0]=w32_window_foreground()!=0;
+           !painting&&!modal_active&&a[0]==HWND_ONE)c->r[0]=w32_window_foreground()!=0;
         return 0;
     case API_COMMDLGERROR:
         c->r[0]=w32_find_error();return 0;
@@ -1745,6 +1746,25 @@ dialog_edit_message:
             w32_find_clear();w32_find_error_set(W32_FIND_INITIALIZATION);return 0;
         }
         c->r[0]=w32_dialog_handle();return 0;
+    case API_ENDDIALOG:
+        c->r[0]=0;
+        if(modal_active&&!modal_ending&&!dialog_destroying&&c->depth&&a[0]==w32_dialog_handle()){
+            modal_result=a[1];modal_ending=1;c->r[0]=1;
+        }
+        return 0;
+    case API_DIALOGBOX:
+        c->r[0]=0;
+        if(!window_live||!visible||iconic||a[2]!=HWND_ONE)return 0;
+        c->r[0]=0xffffffffuL;
+        if(destroying||painting||common_live||w32_dialog_handle()||c->depth>MAX_CALLBACKS-2u||
+           (a[0]&&a[0]!=image)||!a[1]||a[1]>65535uL||a[3]<image||!CODE_CONTAINS(a[3]-image)){
+            local_last_error=87;return 0;
+        }
+        pen=w32_dialog_open(a[1]);
+        if(pen!=1){local_last_error=pen<0?87:1814;return 0;}
+        dialog_proc=a[3];dialog_destroying=modal_ending=0;modal_active=1;
+        modal_focus=w32_window_focus();modal_result=0xffffffffuL;
+        return start_dialog_callback(c,CB_MODAL_INIT,WM_INITDIALOG,w32_dialog_first_focus(),a[4])?0:"cannot initialize modal dialog";
     case API_CREATEDIALOG:
         c->r[0]=0;
         if(!window_live||destroying||painting||common_live||w32_dialog_handle()||
@@ -1765,11 +1785,18 @@ dialog_edit_message:
             if(w32_dialog_set_focus((unsigned)a[0]))c->r[0]=n;
             return 0;
         }
+        if(modal_active)return 0;
         if(edit_live&&a[0]==EDIT_HWND&&!edit.enabled){local_last_error=87;return 0;}
         if(!window_live||!visible||iconic||destroying||
            (a[0]!=HWND_ONE&&(a[0]!=EDIT_HWND||!edit_live)))return 0;
         n=w32_window_focus();
         if(w32_window_set_focus((unsigned)a[0]))c->r[0]=n;
+        return 0;
+    case API_GETDLGITEM:
+        c->r[0]=0;
+        if(!window_live||destroying||dialog_destroying)return 0;
+        if(w32_dialog_handle()&&a[0]==w32_dialog_handle())c->r[0]=w32_dialog_item(a[1]);
+        else if(a[0]==HWND_ONE&&edit_live&&a[1]==edit.id)c->r[0]=EDIT_HWND;
         return 0;
     case API_GETID:
         c->r[0]=edit_live&&a[0]==EDIT_HWND?edit.id:w32_dialog_control_id(a[0]);
@@ -1932,6 +1959,7 @@ dialog_edit_message:
            SW_RESTORE. No taskbar or interactive minimize button yet. */
         c->r[0]=0;
 #ifdef W32_WIDE_GUI
+        if(modal_active)return 0;
         if(window_live&&!destroying&&!dialog_destroying&&w32_dialog_handle()&&a[0]==w32_dialog_handle()){
             if(a[1]!=0&&a[1]!=5)return "unsupported owned dialog ShowWindow mode";
             c->r[0]=w32_dialog_visible();
@@ -2102,6 +2130,9 @@ dialog_edit_message:
         return 0;
     case API_UPDATEWINDOW:
         c->r[0]=0;
+#ifdef W32_WIDE_GUI
+        if(modal_active)return 0;
+#endif
         if(!window_live||a[0]!=HWND_ONE||destroying||painting||common_live)return 0;
         c->r[0]=1;
         if(!visible||iconic)return 0;
@@ -2482,7 +2513,7 @@ dialog_edit_message:
         if(bitmap_live||a[2]!=1||a[3]!=1||a[4]||a[0]>BMP_LIMIT||a[1]>BMP_LIMIT)return 0;
         bitmapw=(unsigned)a[0];bitmaph=(unsigned)a[1];
         if(!bitmapw||!bitmaph)bitmapw=bitmaph=1;
-        memset(mono_bits,0,sizeof mono_bits);
+        mono_clear();
         bitmap_mono=bitmap_live=1;c->r[0]=BMP_ONE;return 0;
     case API_SELECT:
         c->r[0]=0;
@@ -2669,6 +2700,9 @@ dialog_edit_message:
 #endif
         c->r[0]=1;return 0;
     case API_DEFAULT:
+#ifdef W32_WIDE_GUI
+        if(modal_active){c->r[0]=0;return 0;}
+#endif
         if (!window_live || a[0]!=HWND_ONE) return "invalid DefWindowProcA";
         if (a[1]==WM_NCCREATE) { c->r[0]=1; return 0; }
         if(a[1]==WM_SYSCOMMAND&&(a[2]&0xfff0u)==SC_CLOSE) {
@@ -2684,6 +2718,7 @@ dialog_edit_message:
         /* fall through */
     case API_DESTROY:
 #ifdef W32_WIDE_GUI
+        if(modal_active){c->r[0]=0;return 0;}
         if(w32_dialog_handle()&&a[0]==w32_dialog_handle()){
             if(destroying||dialog_destroying||painting||common_live)return "invalid owned dialog destruction";
             if(w32_find_address())return notify_find(c,W32_FR_DIALOGTERM,0);
@@ -2709,7 +2744,11 @@ dialog_edit_message:
         return start_callback(c,CB_DESTROY,WM_DESTROY,0,0) ? 0 :
             "cannot destroy window";
     case API_QUIT:
-        quitting=1; quitcode=a[0]; c->r[0]=0; return 0;
+        quitting=1; quitcode=a[0]; c->r[0]=0;
+#ifdef W32_WIDE_GUI
+        if(modal_active&&!modal_ending){modal_result=0xffffffffuL;modal_ending=1;}
+#endif
+        return 0;
     default:
         return "unhandled window API";
     }
@@ -2970,6 +3009,9 @@ static const char *run_pe(U32 *result)
                 if (api==API_EXIT) { *result=args[0]; return 0; }
                 if (api==API_MESSAGE) {
                     U8 data[16];
+#ifdef W32_WIDE_GUI
+                    if(modal_active)return "nested MessageBoxA is unsupported";
+#endif
                     for (index=0;index<4;++index) w32(data+4u*index,args[index]);
                     error=message_box(data,&c.r[0]);
                 } else if (api==API_STRLEN||api==API_STRCMP||api==API_STRCPY)
