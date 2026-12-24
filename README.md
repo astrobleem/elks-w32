@@ -26,7 +26,7 @@ Build the ELKS runner with the IA16 GNU toolchain, built ELKS libc and a matchin
 
 Set `IA16_CC` to the compiler path if `ia16-elf-gcc` is not on your PATH. Use the Nano-X server and client library from the same build; W32 does not bundle a server.
 
-The tested IA16 GCC 6.3.0 medium-model build is 150,592 bytes, with 61,696 bytes of near code and 61,408 bytes of far code. ELKS reads and applies the relocation tables separately. Compact owned-printer API routing and the shared GDI map avoid duplicating the display mapping engine. Further substantial additions require another capacity pass.
+The tested IA16 GCC 6.3.0 medium-model build is 151,024 bytes, with 62,032 bytes of near code and 61,408 bytes of far code. ELKS reads and applies the relocation tables separately. Compact owned-printer API routing and the shared GDI map avoid duplicating the display mapping engine. Further substantial additions require another capacity pass.
 
 Copy the resulting `w32elks` into `/bin/w32` in your ELKS installation and put the sample executables in `/root`. Boot ELKS and configure the Nano-X server for your system. For example, on the tested VGA setup with Nano-X installed at `/bin/nano-x`:
 
@@ -113,7 +113,7 @@ The last program deliberately exits with status 93 after testing a large interpr
 
 ## What works in this preview
 
-- Checked i386 PE32 section mapping at the declared virtual image base, bounded guest memory, known-name import resolution, and a limited instruction interpreter. The alternate wide ELKS runner uses ordinary process-owned far memory, with a 512 KiB image backing cap.
+- Checked i386 PE32 section mapping at the declared virtual image base, bounded guest memory, known-name import resolution, and a limited instruction interpreter. The wide Nano-X runner accepts absolute IAT calls and compiler-generated register-held import calls: the register value must identify an actually imported known service and match its original still-bound IAT slot. Unbound, misaligned, stale, native or arbitrary guest addresses and register jumps are refused. The same checked stack and return ABI applies, including caller-cleanup wsprintfA. The original `regcall.exe` and legacy-bound `regbound.exe` check all usable register forms and stack behavior; `regcb.exe` exercises register-held printing calls and its own guest abort callback under the same explicit W32PS opt-in. The alternate wide ELKS runner uses ordinary process-owned far memory, with a 512 KiB image backing cap.
 - Limited preferred-base relocation metadata validation; no actual rebasing. Historical bound imports are resolved only by their original known names; stored addresses are never executed.
 - Basic window creation, painting, timers, and normal mouse-driven window closing through Nano-X.
 - Eight-entry guest-only `PostMessageA` FIFO for the owned parent, private WM_USER/WM_APP messages, registered names, scalar WM_COMMAND and WM_CLOSE. Nonblocking `PeekMessageA` supports the existing single-message dispatch loop with unfiltered PM_REMOVE, genuine Nano-X event polling and WM_QUIT. PM_NOREMOVE, arbitrary filters, thread/broadcast messages and fabricated keyboard events are not supported. `post.exe` demonstrates FIFO delivery, a timer, and real keyboard input; press A, then Esc. A limited extended window class and standard arrow, text and wait cursors are available.

@@ -3078,20 +3078,36 @@ static const char *run_pe(U32 *result)
                 if (!get_operand(&c,&o,&x) || !push(&c.r[4],x))
                     return "invalid PUSH operand";
 #ifdef W32_WIDE_GUI
-            } else if (!o.isreg && (index==4 || (index==2&&m==0x15))) {
+            } else if ((o.isreg&&index==2)||(!o.isreg&&(index==4||(index==2&&m==0x15)))) {
+                if(o.isreg){
+                    /* MSVC keeps resolved imports in registers. Accept a
+                     * value only for a known bound service with its exact
+                     * IAT still intact, not an arbitrary guest/native PC.
+                     * The guest's token is an identifier, not a pointer. */
+                    x=c.r[o.reg];
+                    if(x<SERVICE_TOKEN||((x-SERVICE_TOKEN)&3uL)||
+                       x-SERVICE_TOKEN>=4uL*API_COUNT)
+                        return "invalid register import token";
+                    api=(unsigned)((x-SERVICE_TOKEN)>>2);
+                    addr=apis[api].iat;
+                    if(!addr)return "unbound register import token";
+                    if(addr<image||!wide_image_read(addr-image,transfer,4,P_READ,1)||r32(transfer)!=x)
+                        return "stale register import token";
+                }else
 #else
             } else if (index==4 && !o.isreg) {
 #endif
-                addr=o.addr;
-                for (api=0;api<API_COUNT;++api)
-                    if (apis[api].iat && apis[api].iat==addr) break;
-                if (api==API_COUNT) return "unsupported indirect transfer";
-                if (!get_operand(&c,&o,&x) || x!=SERVICE_TOKEN+4u*api)
-                    return "invalid import thunk";
+                {
+                    addr=o.addr;
+                    for (api=0;api<API_COUNT;++api)
+                        if (apis[api].iat && apis[api].iat==addr) break;
+                    if (api==API_COUNT) return "unsupported indirect transfer";
+                    if (!get_operand(&c,&o,&x) || x!=SERVICE_TOKEN+4u*api)
+                        return "invalid import thunk";
+                }
 #ifdef W32_WIDE_GUI
-                /* MSVC-style CALL [absolute IAT slot]. The same checked
-                   token dispatch as the JMP thunk; never execute pointer
-                   values on the native CPU or allow arbitrary targets. */
+                /* Absolute IAT and register CALLs share the exact checked
+                   guest stack/return/ABI dispatch of the existing JMP thunk. */
                 if(index==2&&!push(&c.r[4],c.pc))return "guest stack limit exceeded";
 #endif
                 n=apis[api].argc;
