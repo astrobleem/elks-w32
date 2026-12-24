@@ -12,9 +12,11 @@
 typedef uint8_t U8;
 typedef uint32_t U32;
 #include "file-model.h"
+#include "profile-model.h"
 #define FILE_DIR "/w32files"
 #define FILE_FD 3
 #define OUTPUT_FD 4
+#define PROFILE_FD 5
 static struct file_model file_state;
 static struct find_model find_state;
 static char file_authorized[FILE_NAME_CAP];
@@ -26,6 +28,11 @@ static char output_authorized[FILE_NAME_CAP];
 static struct stat output_stat;
 static int output_ready;
 static unsigned output_error=5u;
+static unsigned char profile_source[PROFILE_CAP];
+static struct profile_model profile_state;
+/* Zero is the deliberately absent/empty profile. A bad explicit
+ * delegation is an error, never treated as a successful missing key. */
+static U32 profile_error;
 static int file_regular(const struct stat *st)
 {
     return S_ISREG(st->st_mode)&&st->st_nlink==1&&st->st_uid==geteuid()&&
@@ -40,6 +47,74 @@ static int file_same(const struct stat *a,const struct stat *b)
 {
     return file_same_object(a,b)&&a->st_size==b->st_size&&
            a->st_mtime==b->st_mtime&&a->st_ctime==b->st_ctime;
+}
+/* The operator may supply only read-only descriptor 5 for this fixed
+ * guest-system profile. The interpreter never opens a profile pathname. */
+static void profile_prepare(int enabled)
+{
+    const char *opt=getenv("W32PROFILE");
+    struct stat dir,entry,fd,after;
+    unsigned n,done=0;
+    int flags,got,accepted=0;
+    if(!opt||!*opt)return;
+    profile_error=5u;
+    /* A designated descriptor is never inherited by Nano-X. */
+    if(fcntl(PROFILE_FD,F_SETFD,FD_CLOEXEC)<0){close(PROFILE_FD);return;}
+    if(!enabled)goto done;
+    if(strcmp(opt,"WIN.INI")){profile_error=123u;goto done;}
+    if(lstat(FILE_DIR,&dir)<0||!S_ISDIR(dir.st_mode)||dir.st_uid!=geteuid()||
+       (dir.st_mode&0777u)!=0700u)goto done;
+    if(lstat(FILE_DIR "/WIN.INI",&entry)<0){
+        if(errno==ENOENT)profile_error=2u;
+        goto done;
+    }
+    if(!file_regular(&entry)||entry.st_dev!=dir.st_dev)goto done;
+    if((U32)entry.st_size>PROFILE_CAP){profile_error=223u;goto done;}
+    flags=fcntl(PROFILE_FD,F_GETFL);
+    if(flags<0||(flags&O_ACCMODE)!=O_RDONLY||fstat(PROFILE_FD,&fd)<0||
+       !file_regular(&fd)||!file_same(&entry,&fd))goto done;
+    n=(unsigned)fd.st_size;
+    profile_error=30u;
+    if(lseek(PROFILE_FD,0,SEEK_SET)!=0)goto done;
+    while(done<n){
+        got=read(PROFILE_FD,profile_source+done,n-done);
+        if(got<=0||(unsigned)got>n-done)goto done;
+        done+=(unsigned)got;
+    }
+    if(fstat(PROFILE_FD,&after)<0||!file_regular(&after)||!file_same(&fd,&after))goto done;
+    profile_error=13u;
+    if(!profile_parse(&profile_state,profile_source,n))goto done;
+    accepted=1;profile_error=0;
+done:
+    if(close(PROFILE_FD)<0){profile_error=30u;accepted=0;}
+    if(accepted)printf("W32 PROFILE SNAPSHOT: %u verified bytes, descriptor closed\n",done);
+}
+const char *w32_profile_api(U32 *a,U32 *result,U32 *last_error)
+{
+    U8 section[PROFILE_FIELD],key[PROFILE_FIELD],fallback[PROFILE_VALUE],out[PROFILE_VALUE];
+    unsigned sn,kn,dn=0,term,n,cap;
+    const struct profile_span *value;
+    *result=0;
+    if(profile_error){*last_error=profile_error;return 0;}
+    if(!a[0]||!a[1]||!a[4]||a[4]>PROFILE_VALUE){*last_error=87u;return 0;}
+    cap=(unsigned)a[4];
+    if(!w32_file_scan(a[0],section,sizeof section,&sn,&term)||!term||
+       !profile_name(section,sn)||
+       !w32_file_scan(a[1],key,sizeof key,&kn,&term)||!term||!profile_name(key,kn))
+        return "invalid bounded profile section or key";
+    if(a[2]&&(!w32_file_scan(a[2],fallback,sizeof fallback,&dn,&term)||!term))
+        return "invalid bounded profile default";
+    if(!w32_file_span(a[3],cap,1))return "invalid bounded profile output";
+    value=profile_lookup(&profile_state,profile_source,section,sn,key,kn);
+    if(value){n=value->n;if(n>=cap)n=cap-1u;if(n)memcpy(out,profile_source+value->at,n);}
+    else{
+        n=dn;while(n&&fallback[n-1u]==' ')--n;
+        if(n>=cap)n=cap-1u;
+        if(n)memcpy(out,fallback,n);
+    }
+    out[n]=0;
+    if(!w32_file_write(a[3],out,n+1u))return "invalid bounded profile output";
+    *result=n;return 0;
 }
 /* The native launcher explicitly provides descriptor 3 with ordinary
    read-only shell redirection. We do not open a pathname supplied by a
@@ -268,10 +343,11 @@ static const char *file_find_api(unsigned api,U32 *a,U32 *result,U32 *last_error
     *result=find_claim(&find_state);return 0;
 }
 
-void w32_files_prepare(int read_enabled,int write_enabled)
+void w32_files_prepare(int read_enabled,int write_enabled,int profile_enabled)
 {
     if(read_enabled)file_prepare();
     if(write_enabled)output_prepare();
+    profile_prepare(profile_enabled);
 }
 const char *w32_files_api(unsigned api,U32 *a,U32 *result,U32 *last_error)
 {

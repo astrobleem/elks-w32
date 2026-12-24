@@ -77,7 +77,7 @@ enum { API_EXIT, API_MESSAGE, API_MODULE, API_REGISTER, API_CREATE,
        API_DLGSETTEXT, API_DLGGETTEXT, API_DLGSENDMESSAGE,
        API_OLDTEXTSIZE, API_TEXTCHARSET,
        API_POSTMESSAGE, API_PEEKMESSAGE,
-       API_SCREENTOCLIENT, API_CHILDFROMPOINT, API_LASTPOPUP, API_MOVEWINDOW, API_ENABLEWINDOW, API_TABTEXT, API_GETWINDOWLONG, API_SETWINDOWLONG, API_SETLASTERROR, API_LOCALTIME, API_LOPEN, API_LREAD, API_LCLOSE, API_LLSEEK, API_LCREAT, API_LWRITE, API_FINDFIRST, API_FINDCLOSE, API_FOREGROUND, API_LOADICON, API_CREATEFONT, API_OPENCLIP, API_CLOSECLIP, API_CLIPFORMAT, API_REGMSG, API_GETSYSMENU,
+       API_SCREENTOCLIENT, API_CHILDFROMPOINT, API_LASTPOPUP, API_MOVEWINDOW, API_ENABLEWINDOW, API_TABTEXT, API_GETWINDOWLONG, API_SETWINDOWLONG, API_SETLASTERROR, API_LOCALTIME, API_LOPEN, API_LREAD, API_LCLOSE, API_LLSEEK, API_LCREAT, API_LWRITE, API_FINDFIRST, API_FINDCLOSE, API_FOREGROUND, API_LOADICON, API_CREATEFONT, API_OPENCLIP, API_CLOSECLIP, API_CLIPFORMAT, API_REGMSG, API_GETSYSMENU, API_GETPROFILE,
 #endif
        API_CHARNEXT, API_CHARPREV, API_STRCPYN, API_STRCMPI, API_STRCAT,
        API_FILETITLE, API_DATEFORMAT, API_TIMEFORMAT, API_LOCALEINFO,
@@ -201,7 +201,8 @@ static struct api { const char *dll; const char *name; unsigned argc; U32 iat; }
     {"USER32.DLL","CloseClipboard",0,0},
     {"USER32.DLL","IsClipboardFormatAvailable",1,0},
     {"USER32.DLL","RegisterWindowMessageA",1,0},
-    {"USER32.DLL","GetSystemMenu",2,0}
+    {"USER32.DLL","GetSystemMenu",2,0},
+    {"KERNEL32.DLL","GetProfileStringA",5,0}
 #endif
     ,{"USER32.DLL","CharNextA",1,0},
     {"USER32.DLL","CharPrevA",2,0},
@@ -1427,6 +1428,8 @@ static const char *win_api(struct cpu *c, unsigned api, U32 *a)
     case API_LASTERROR:
         /* One interpreted thread, not the native process's error state. */
         c->r[0]=local_last_error;return 0;
+    case API_GETPROFILE:
+        return w32_profile_api(a,&c->r[0],&local_last_error);
     case API_LOPEN:
     case API_LREAD:
     case API_LCLOSE:
@@ -2914,7 +2917,7 @@ int main(int argc, char **argv)
 #endif
         return 126; }
 #ifdef W32_WIDE_GUI
-    w32_files_prepare(apis[API_LOPEN].iat!=0||apis[API_FINDFIRST].iat!=0,apis[API_LCREAT].iat!=0);
+    w32_files_prepare(apis[API_LOPEN].iat!=0||apis[API_FINDFIRST].iat!=0,apis[API_LCREAT].iat!=0,apis[API_GETPROFILE].iat!=0);
 #endif
     error = run_pe(&result);
 #if !defined(W32_ELKS_WIDE) || defined(W32_WIDE_GUI)

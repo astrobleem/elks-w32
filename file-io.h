@@ -7,7 +7,8 @@ enum w32_file_api_id {
     W32_FILE_OPEN,W32_FILE_READ,W32_FILE_CLOSE,W32_FILE_SEEK,
     W32_FILE_CREATE,W32_FILE_WRITE,W32_FILE_FIND,W32_FILE_FIND_CLOSE
 };
-void w32_files_prepare(int read_enabled,int write_enabled);
+void w32_files_prepare(int read_enabled,int write_enabled,int profile_enabled);
+const char *w32_profile_api(uint32_t *args,uint32_t *result,uint32_t *last_error);
 int w32_files_release(void);
 const char *w32_files_api(unsigned api,uint32_t *args,uint32_t *result,uint32_t *last_error);
 int w32_file_span(uint32_t addr,unsigned n,int writable);
