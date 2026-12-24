@@ -7,6 +7,7 @@ int w32_window_show(void);
 int w32_window_minimize(void);
 #if defined(W32_ELKS_WIDE) && defined(W32_NANOX)
 struct w32_icon;
+int w32_window_accept_drop(int accept);
 void w32_window_set_icon(const struct w32_icon *icon);
 int w32_window_cursor_kind(unsigned kind);
 int w32_window_foreground(void);

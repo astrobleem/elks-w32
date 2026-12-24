@@ -78,7 +78,7 @@ enum { API_EXIT, API_MESSAGE, API_MODULE, API_REGISTER, API_CREATE,
        API_DLGSETTEXT, API_DLGGETTEXT, API_DLGSENDMESSAGE,
        API_OLDTEXTSIZE, API_TEXTCHARSET,
        API_POSTMESSAGE, API_PEEKMESSAGE,
-       API_SCREENTOCLIENT, API_CHILDFROMPOINT, API_LASTPOPUP, API_MOVEWINDOW, API_ENABLEWINDOW, API_TABTEXT, API_GETWINDOWLONG, API_SETWINDOWLONG, API_SETLASTERROR, API_LOCALTIME, API_LOPEN, API_LREAD, API_LCLOSE, API_LLSEEK, API_LCREAT, API_LWRITE, API_FINDFIRST, API_FINDCLOSE, API_FOREGROUND, API_LOADICON, API_CREATEFONT, API_OPENCLIP, API_CLOSECLIP, API_CLIPFORMAT, API_REGMSG, API_GETSYSMENU, API_GETPROFILE, API_CREATEDIALOG, API_ISDIALOG, API_FINDTEXT, API_COMMDLGERROR, API_OPENFILEDIALOG, API_SAVEFILEDIALOG, API_SHELLABOUT, API_DIALOGBOX, API_ENDDIALOG, API_GETDLGITEM, API_CREATEFILE, API_SETMAPMODE, API_SETWINDOWEXT, API_SETVIEWPORTEXT, API_LPTODP, API_GETCURSORPOS, API_MESSAGEBEEP,
+       API_SCREENTOCLIENT, API_CHILDFROMPOINT, API_LASTPOPUP, API_MOVEWINDOW, API_ENABLEWINDOW, API_TABTEXT, API_GETWINDOWLONG, API_SETWINDOWLONG, API_SETLASTERROR, API_LOCALTIME, API_LOPEN, API_LREAD, API_LCLOSE, API_LLSEEK, API_LCREAT, API_LWRITE, API_FINDFIRST, API_FINDCLOSE, API_FOREGROUND, API_LOADICON, API_CREATEFONT, API_OPENCLIP, API_CLOSECLIP, API_CLIPFORMAT, API_REGMSG, API_GETSYSMENU, API_GETPROFILE, API_CREATEDIALOG, API_ISDIALOG, API_FINDTEXT, API_COMMDLGERROR, API_OPENFILEDIALOG, API_SAVEFILEDIALOG, API_SHELLABOUT, API_DIALOGBOX, API_ENDDIALOG, API_GETDLGITEM, API_CREATEFILE, API_SETMAPMODE, API_SETWINDOWEXT, API_SETVIEWPORTEXT, API_LPTODP, API_GETCURSORPOS, API_MESSAGEBEEP, API_DRAGACCEPT, API_DRAGQUERY, API_DRAGFINISH,
 #endif
        API_CHARNEXT, API_CHARPREV, API_STRCPYN, API_STRCMPI, API_STRCAT,
        API_FILETITLE, API_DATEFORMAT, API_TIMEFORMAT, API_LOCALEINFO,
@@ -222,7 +222,10 @@ static struct api { const char *dll; const char *name; unsigned argc; U32 iat; }
     {"GDI32.DLL","SetViewportExtEx",4,0},
     {"GDI32.DLL","LPtoDP",3,0},
     {"USER32.DLL","GetCursorPos",1,0},
-    {"USER32.DLL","MessageBeep",1,0}
+    {"USER32.DLL","MessageBeep",1,0},
+    {"SHELL32.DLL","DragAcceptFiles",2,0},
+    {"SHELL32.DLL","DragQueryFileA",4,0},
+    {"SHELL32.DLL","DragFinish",1,0}
 #endif
     ,{"USER32.DLL","CharNextA",1,0},
     {"USER32.DLL","CharPrevA",2,0},
@@ -727,6 +730,7 @@ int w32_guest_overlaps(U32 a,U32 na,U32 b,U32 nb){return overlaps(a,na,b,nb);}
 #ifdef W32_WIDE_GUI
 #include "file-io.h"
 #include "bell-io.h"
+#include "drop-io.h"
 typedef char file_api_order[(API_LOPEN+W32_FILE_READ==API_LREAD&&
     API_LOPEN+W32_FILE_CLOSE==API_LCLOSE&&API_LOPEN+W32_FILE_SEEK==API_LLSEEK&&
     API_LOPEN+W32_FILE_CREATE==API_LCREAT&&API_LOPEN+W32_FILE_WRITE==API_LWRITE&&
@@ -2099,6 +2103,7 @@ dialog_edit_message:
         memset(p,0,28);last_msg=m;last_wp=key;
 #ifdef W32_WIDE_GUI
         if(posted){last_wp=item.wp;last_lp=item.lp;}
+        else if(m==0x0233u){last_wp=W32_DROP_BASE+key;last_lp=0;}
         else if(w32_dialog_handle()&&target==w32_dialog_handle()&&m==WM_COMMAND){
             last_lp=w32_dialog_event_child();last_wp|=(U32)w32_dialog_event_notification()<<16;
         }
@@ -2285,6 +2290,15 @@ dialog_edit_message:
                           (w32_dialog_handle()&&a[0]==w32_dialog_handle()))?a[0]:0;
         if(c->r[0]==HWND_ONE&&w32_dialog_visible())c->r[0]=w32_dialog_handle();
         return 0;
+    case API_DRAGACCEPT:
+        c->r[0]=0;
+        if(!live_main||!is_main){local_last_error=1400;return 0;}
+        if(!w32_window_accept_drop(a[1]!=0))local_last_error=8;
+        return 0;
+    case API_DRAGQUERY:
+        c->r[0]=w32_drop_query(a);return 0;
+    case API_DRAGFINISH:
+        w32_drop_finish(a[0]);c->r[0]=0;return 0;
     case API_MESSAGEBEEP:
         c->r[0]=w32_message_beep(a[0],&local_last_error);return 0;
     case API_GETCURSORPOS:
@@ -3189,7 +3203,7 @@ int main(int argc, char **argv)
         return 126; }
 #ifdef W32_WIDE_GUI
     w32_resource_init(resource_rva,resource_size);
-    w32_files_prepare(apis[API_LOPEN].iat!=0||apis[API_FINDFIRST].iat!=0||apis[API_OPENFILEDIALOG].iat!=0||apis[API_CREATEFILE].iat!=0,
+    w32_files_prepare(apis[API_LOPEN].iat!=0||apis[API_FINDFIRST].iat!=0||apis[API_OPENFILEDIALOG].iat!=0||apis[API_CREATEFILE].iat!=0||apis[API_DRAGACCEPT].iat!=0,
                       apis[API_LCREAT].iat!=0||apis[API_SAVEFILEDIALOG].iat!=0||apis[API_CREATEFILE].iat!=0,apis[API_GETPROFILE].iat!=0);
 #endif
     error = run_pe(&result);

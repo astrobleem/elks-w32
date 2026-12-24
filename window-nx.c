@@ -15,6 +15,7 @@ static GR_CURSOR_ID ibeam_cursor,wait_cursor;
 #include "edit-geometry.h"
 #include "dialog-nx.h"
 #include "icon-io.h"
+#include "drop-io.h"
 static const struct w32_icon *active_icon;
 static struct w32_menu *active_menu;
 static struct w32_edit *active_edit;
@@ -273,7 +274,7 @@ int w32_window_minimize(void)
     GR_WINDOW_INFO info;
     if(!win)return 0;
 #if defined(W32_ELKS_WIDE) && defined(W32_NANOX)
-    menu_close_popup();
+    menu_close_popup();w32_drop_cancel();
 #endif
     GrUnmapWindow(win);
     GrFlush();GrGetWindowInfo(win,&info);
@@ -674,6 +675,14 @@ int w32_window_event(unsigned *msg, unsigned *key, unsigned *character)
         *key = 0;
 #if defined(W32_ELKS_WIDE) && defined(W32_NANOX)
         {
+            int dropped=w32_drop_event(&ev,win,edit_window,CLIENT_TOP,
+                        popup_window||pending_popup>=0||w32_dialog_handle(),key);
+            if(dropped){
+                if(dropped==2){*msg=0x0233u;return 1;}
+                continue;
+            }
+        }
+        {
             int dlg_event=w32_dialog_event(&ev,msg,key,target);
             if(dlg_event<0)return 0;
             if(dlg_event==2)return 1;
@@ -804,6 +813,7 @@ int w32_window_event(unsigned *msg, unsigned *key, unsigned *character)
     }
 }
 #if defined(W32_ELKS_WIDE) && defined(W32_NANOX)
+int w32_window_accept_drop(int accept){return w32_drop_accept(win,(unsigned)ww,accept);}
 void w32_window_set_icon(const struct w32_icon *icon){active_icon=icon;}
 /* Classic AND/XOR is composed over our already-painted solid titlebar;
    identical-color runs avoid individual draw requests. */
@@ -814,9 +824,12 @@ static unsigned long icon_rgb(unsigned i)
 }
 static void draw_title(void)
 {
-    unsigned x,y,end,n=(unsigned)strlen(caption),tw,th;
+    unsigned x,y,end,n=(unsigned)strlen(caption),tw,th,limit=w32_drop_title_limit();
     unsigned long rgb;
-    if(!active_icon){paint_text(win,8,5,caption,n,WHITE);return;}
+    if(!active_icon){
+        if(limit)while(n&&(!w32_gdi_text_size(0,caption,n,&tw,&th)||tw>limit-10u))--n;
+        paint_text(win,8,5,caption,n,WHITE);return;
+    }
     for(y=0;y<W32_ICON_SIDE;++y)for(x=0;x<W32_ICON_SIDE;x=end){
         rgb=icon_rgb(y*W32_ICON_SIDE+x);end=x+1u;
         while(end<W32_ICON_SIDE&&icon_rgb(y*W32_ICON_SIDE+end)==rgb)++end;
@@ -824,7 +837,7 @@ static void draw_title(void)
             paint_fill(win,5+x,3+y,end-x,1,GR_RGB(rgb&255u,(rgb>>8)&255u,(rgb>>16)&255u));
         }
     }
-    while(n&&(!w32_gdi_text_size(0,caption,n,&tw,&th)||tw>(unsigned)(ww-50)))--n;
+    while(n&&(!w32_gdi_text_size(0,caption,n,&tw,&th)||tw>(limit?limit-28u:(unsigned)(ww-50))))--n;
     if(n){paint_text(win,26,5,caption,n,WHITE);}
 }
 #endif
@@ -911,7 +924,7 @@ void w32_window_close(void)
 {
     if (!display_open) return;
 #if defined(W32_ELKS_WIDE) && defined(W32_NANOX)
-    w32_dialog_close();
+    w32_dialog_close();w32_drop_close();
     if(popup_window)GrDestroyWindow(popup_window);
     popup_window=0;popup_index=pending_popup=-1;active_menu=0;active_icon=0;client_top=22;
     if(edit_window)GrDestroyWindow(edit_window);
