@@ -2,15 +2,9 @@
  * directory path; language profile is English-US then language-neutral.
  * No guest virtual address or unvalidated directory offset is a native
  * pointer. Format: Microsoft PE/COFF and RT_STRING documentation. */
-#define RESOURCE_LIMIT 32768uL
 #define RT_STRING 6u
 #define RESOURCE_ENTRIES 128u
 #define RESOURCE_STRING_MAX 255u
-static int resource_read(U32 relative,U8 *out,unsigned n)
-{
-    return resource_size&&in_range(relative,n,resource_size)&&
-        wide_image_read(resource_rva+relative,out,n,P_READ,1);
-}
 /* Return -1 malformed, 0 absent, 1 found. Named entries are not interpreted
  * by this numeric-ID profile. Every selected edge remains within the
  * read-only directory extent. */

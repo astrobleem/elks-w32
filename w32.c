@@ -297,12 +297,14 @@ static U32 resource_rva,resource_size,reloc_rva,reloc_size;
 #endif
 #include "wide-elks-storage.h"
 #ifdef W32_WIDE_GUI
-#include "wide-resource.h"
+#include "resource-io.h"
 #include "icon-io.h"
-int w32_icon_resource_data(U32 kind,U32 id,U32 *at,U32 *bytes){return resource_data(kind,id,at,bytes);}
-int w32_icon_resource_read(U32 relative,U8 *out,unsigned n){return resource_read(relative,out,n);}
-#include "wide-accel.h"
-#include "wide-menu.h"
+static unsigned class_menu_id;
+int w32_resource_read(U32 relative,U8 *out,unsigned n)
+{
+    return resource_size&&in_range(relative,n,resource_size)&&
+        wide_image_read(resource_rva+relative,out,n,P_READ,1);
+}
 #include "wide-reloc.h"
 #endif
 #else
@@ -1348,7 +1350,6 @@ static const char *win_api(struct cpu *c, unsigned api, U32 *a)
     unsigned mods=0,target=HWND_ONE,posted=0,peek=0;
     struct post_item item;
     struct w32_geometry g,child_geometry;
-    struct accel_table *accel;
     struct w32_menu_item *mi;
 #endif
 #ifdef W32_NANOX
@@ -1463,18 +1464,18 @@ static const char *win_api(struct cpu *c, unsigned api, U32 *a)
     case API_LOADACCEL:
         c->r[0]=0;
         if(a[0]!=image||a[1]>65535uL)return 0;
-        if(load_accel(a[1],&c->r[0])<0)return "invalid or unsupported RT_ACCELERATOR resource";
+        if(w32_load_accel(a[1],&c->r[0])<0)return "invalid or unsupported RT_ACCELERATOR resource";
         return 0;
     case API_TRANSLATEACCEL:
-        c->r[0]=0;accel=accel_handle(a[1]);
-        if(!accel||!window_live||!visible||iconic||destroying||a[0]!=HWND_ONE)return 0;
+        c->r[0]=0;
+        if(!w32_accel_known(a[1])||!window_live||!visible||iconic||destroying||a[0]!=HWND_ONE)return 0;
         p=GUI_IN(a[2],28);
         if(!p||!dispatchable||c->depth||r32(p)!=last_hwnd||r32(p+4)!=last_msg||
            r32(p+8)!=last_wp||r32(p+12)!=last_lp)return "invalid TranslateAcceleratorA message";
         if((last_msg!=WM_KEYDOWN&&last_msg!=WM_SYSKEYDOWN)||pending_char)return 0;
-        n=accel_match(accel,(unsigned)last_wp,last_char,last_mods);
+        n=w32_accel_match(a[1],(unsigned)last_wp,last_char,last_mods);
         if(!n)return 0;
-        mi=menu_item(MENU_FIRST,n,0);
+        mi=w32_menu_item(MENU_FIRST,n,0);
         dispatchable=0;last_char=0;
         if(mi&&(mi->flags&(MENU_GRAYED|MENU_DISABLED))){c->r[0]=1;return 0;}
         return start_callback(c,CB_ACCEL,WM_COMMAND,0x10000uL+n,0)?0:"cannot dispatch accelerator command";
@@ -1639,14 +1640,14 @@ static const char *win_api(struct cpu *c, unsigned api, U32 *a)
         }
         n=api==API_ENABLEMENU?MENU_GRAYED|MENU_DISABLED:MENU_CHECKED;
         if(!window_live||(a[2]&~(U32)(MENU_BYPOSITION|n))||
-           !(mi=menu_item(a[0],a[1],(unsigned)a[2])))return 0;
+           !(mi=w32_menu_item(a[0],a[1],(unsigned)a[2])))return 0;
         c->r[0]=mi->flags&n;
         mi->flags=(mi->flags&~n)|((unsigned)a[2]&n);
         w32_menu_refresh();return 0;
     case API_LOADSTRING:
         c->r[0]=0;n=0;
         if(a[0]!=image||!a[2]||!a[3]||a[3]>0x7fffffffuL)return 0;
-        pen=resource_string(a[1],a[3],wire,&n);
+        pen=w32_resource_string(a[1],a[3],wire,&n);
         if(pen<0)return "invalid or unsupported RT_STRING resource";
         if(!pen)return 0;
         if(n+1u>sizeof wire||!wide_guest_writable(a[2],n+1u))return "invalid LoadStringA output";
@@ -1735,7 +1736,7 @@ static const char *win_api(struct cpu *c, unsigned api, U32 *a)
             !guest_string(a[2],title,sizeof title))
             return "unsupported CreateWindowExA";
 #ifdef W32_WIDE_GUI
-        if(!menu_load(class_menu_id))return "invalid or unsupported RT_MENU resource";
+        if(!w32_menu_load(class_menu_id))return "invalid or unsupported RT_MENU resource";
 #endif
 #ifdef W32_NANOX
         if (!w32_window_open(title,(int)a[4],(int)a[5],(int)a[6],(int)a[7],class_background))
@@ -2917,6 +2918,7 @@ int main(int argc, char **argv)
 #endif
         return 126; }
 #ifdef W32_WIDE_GUI
+    w32_resource_init(resource_rva,resource_size);
     w32_files_prepare(apis[API_LOPEN].iat!=0||apis[API_FINDFIRST].iat!=0,apis[API_LCREAT].iat!=0,apis[API_GETPROFILE].iat!=0);
 #endif
     error = run_pe(&result);

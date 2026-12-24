@@ -4,8 +4,7 @@
 #include "menu-nx.h"
 #define RT_MENU 4u
 #define MENU_RESOURCE_MAX 4096uL
-static struct w32_menu class_menu;
-static unsigned class_menu_id;
+struct w32_menu class_menu;
 
 static int menu_word(U32 at,U32 bytes,U32 *pos,unsigned *out)
 {
