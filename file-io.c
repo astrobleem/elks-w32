@@ -16,6 +16,7 @@ typedef uint32_t U32;
 #define FILE_FD 3
 #define OUTPUT_FD 4
 static struct file_model file_state;
+static struct find_model find_state;
 static char file_authorized[FILE_NAME_CAP];
 static struct stat file_stat;
 static int file_ready;
@@ -180,6 +181,10 @@ int w32_files_release(void)
         for(i=0;i<FILE_SLOT_CAP;++i)if(file_state.slots[i].handle){
             ++remaining;file_slot_close(&file_state.slots[i]);
         }
+        if(find_state.next){
+            printf("W32 FIND CAPABILITY CLOSED: %u remaining guest searches released\n",find_state.handle?1u:0u);
+            find_state.handle=0;
+        }
         file_ready=0;
         if(close(FILE_FD)<0)ok=0;
         else printf("W32 FILE CAPABILITY CLOSED: %u remaining guest handles released\n",remaining);
@@ -235,6 +240,34 @@ static const char *legacy_read_api(unsigned api,U32 *a,U32 *result,U32 *last_err
     slot->pos+=n;*result=n;return 0;
 }
 
+static const char *file_find_api(unsigned api,U32 *a,U32 *result,U32 *last_error)
+{
+    U8 name[FILE_NAME_CAP],data[FIND_DATA_SIZE];
+    unsigned n,terminated;
+    struct stat st;
+    if(api==W32_FILE_FIND_CLOSE){
+        *result=find_close(&find_state,a[0]);
+        if(!*result)*last_error=6u;
+        return 0;
+    }
+    *result=0xffffffffuL;
+    if(!w32_file_scan(a[0],name,FILE_NAME_CAP,&n,&terminated))
+        return "invalid FindFirstFileA counted name";
+    if(!terminated||!file_name_valid((const char *)name)){*last_error=123u;return 0;}
+    if(!file_authorized[0]||!file_name_equal((const char *)name,file_authorized)){
+        *last_error=5u;return 0;
+    }
+    if(!file_ready){*last_error=file_error;return 0;}
+    if(fstat(FILE_FD,&st)<0||!file_regular(&st)||!file_same(&file_stat,&st)){
+        *last_error=30u;return 0;
+    }
+    if(!find_available(&find_state)){*last_error=4u;return 0;}
+    if(!w32_file_span(a[1],FIND_DATA_SIZE,1))return "invalid FindFirstFileA guest destination";
+    find_data(data,file_authorized,(U32)st.st_size,(U32)st.st_mtime,(st.st_mode&S_IWUSR)!=0);
+    if(!w32_file_write(a[1],data,FIND_DATA_SIZE))return "invalid FindFirstFileA guest destination";
+    *result=find_claim(&find_state);return 0;
+}
+
 void w32_files_prepare(int read_enabled,int write_enabled)
 {
     if(read_enabled)file_prepare();
@@ -242,6 +275,8 @@ void w32_files_prepare(int read_enabled,int write_enabled)
 }
 const char *w32_files_api(unsigned api,U32 *a,U32 *result,U32 *last_error)
 {
+    if(api==W32_FILE_FIND||api==W32_FILE_FIND_CLOSE)
+        return file_find_api(api,a,result,last_error);
     if(api==W32_FILE_CREATE||(api!=W32_FILE_OPEN&&a[0]==FILE_OUTPUT_HANDLE))
         return legacy_output_api(api,a,result,last_error);
     return legacy_read_api(api,a,result,last_error);

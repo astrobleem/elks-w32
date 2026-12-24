@@ -1,5 +1,13 @@
 /* Original PE32 ordinary global-heap witness imports. */
 .text
+#ifdef WITH_FILEMETA
+.globl FindFirstFileA
+FindFirstFileA:
+    jmp *iat_FindFirstFileA
+.globl FindClose
+FindClose:
+    jmp *iat_FindClose
+#endif
 #ifdef WITH_FILESAVE
 .globl _lcreat
 _lcreat:
@@ -70,6 +78,10 @@ ilt_KERNEL32:
     .long api_lstrlenA-0x400000
     .long api_lstrcpynA-0x400000
     .long api_lstrcmpA-0x400000
+#ifdef WITH_FILEMETA
+    .long api_FindFirstFileA-0x400000
+    .long api_FindClose-0x400000
+#endif
 #ifdef WITH_FILESAVE
     .long api_lcreat-0x400000
     .long api_lwrite-0x400000
@@ -94,6 +106,10 @@ iat_GetLastError: .long api_GetLastError-0x400000
 iat_lstrlenA: .long api_lstrlenA-0x400000
 iat_lstrcpynA: .long api_lstrcpynA-0x400000
 iat_lstrcmpA: .long api_lstrcmpA-0x400000
+#ifdef WITH_FILEMETA
+iat_FindFirstFileA: .long api_FindFirstFileA-0x400000
+iat_FindClose: .long api_FindClose-0x400000
+#endif
 #ifdef WITH_FILESAVE
 iat_lcreat: .long api_lcreat-0x400000
 iat_lwrite: .long api_lwrite-0x400000
@@ -128,6 +144,12 @@ api_lstrcpynA: .word 0
     .asciz "lstrcpynA"
 api_lstrcmpA: .word 0
     .asciz "lstrcmpA"
+#ifdef WITH_FILEMETA
+api_FindFirstFileA: .word 0
+    .asciz "FindFirstFileA"
+api_FindClose: .word 0
+    .asciz "FindClose"
+#endif
 #ifdef WITH_FILESAVE
 api_lcreat: .word 0
     .asciz "_lcreat"

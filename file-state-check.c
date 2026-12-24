@@ -10,6 +10,9 @@ int main(void)
     struct file_slot *slot;
     struct output_model out={0,0,0,0};
     U32 a,b,c,d,e,pos;
+    struct find_model find={0,0};
+    unsigned char data[FIND_DATA_SIZE];
+    unsigned i;
     assert(file_name_valid("NOTE.TXT")&&file_name_valid("abcdefgh.123"));
     assert(file_name_valid("A")&&file_name_valid("a_b-c.TXT"));
     assert(!file_name_valid("")&&!file_name_valid(".")&&!file_name_valid("..")&&!file_name_valid("NOTE."));
@@ -44,5 +47,19 @@ int main(void)
     while(out.size<FILE_SIZE_CAP)assert(output_commit(&out,512,512));
     assert(out.size==FILE_SIZE_CAP&&!output_accepts(&out,1));
     output_close(&out);assert(!output_claim(&out)&&!output_query(&out,0,1,&pos));
+    a=find_claim(&find);assert(a==FILE_FIND_BASE+1&&!find_claim(&find));
+    assert(!find_close(&find,FILE_OUTPUT_HANDLE)&&!find_close(&find,0)&&find_close(&find,a));
+    b=find_claim(&find);assert(b!=a&&!find_close(&find,a)&&find_close(&find,b));
+    find.next=FILE_TOKEN_LIMIT;assert(!find_claim(&find));
+    find_data(data,"NOTE.TXT",535,1709251234u,1);
+    assert(data[0]==0x80&&data[32]==0x17&&data[33]==2&&data[34]==0&&data[35]==0);
+    assert(!memcmp(data+20,"\x00\xbd\x96\x7b\x6b\x6b\xda\x01",8));
+    assert(!strcmp((char*)data+44,"NOTE.TXT"));
+    for(i=4;i<20;++i)assert(!data[i]);
+    for(i=53;i<FIND_DATA_SIZE;++i)assert(!data[i]);
+    find_data(data,"NOTE.TXT",0,0,0);
+    assert(data[0]==1&&!memcmp(data+20,"\x00\x80\x3e\xd5\xde\xb1\x9d\x01",8));
+    find_filetime(data,0xffffffffu);
+    assert(!memcmp(data,"\x80\xe9\xa5\xd4\x5e\x48\x36\x02",8));
     puts("File capability basename/read handles/bounded seek and one-use append-only output model passed");
 }

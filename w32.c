@@ -77,7 +77,7 @@ enum { API_EXIT, API_MESSAGE, API_MODULE, API_REGISTER, API_CREATE,
        API_DLGSETTEXT, API_DLGGETTEXT, API_DLGSENDMESSAGE,
        API_OLDTEXTSIZE, API_TEXTCHARSET,
        API_POSTMESSAGE, API_PEEKMESSAGE,
-       API_SCREENTOCLIENT, API_CHILDFROMPOINT, API_LASTPOPUP, API_MOVEWINDOW, API_ENABLEWINDOW, API_TABTEXT, API_GETWINDOWLONG, API_SETWINDOWLONG, API_SETLASTERROR, API_LOCALTIME, API_LOPEN, API_LREAD, API_LCLOSE, API_LLSEEK, API_LCREAT, API_LWRITE,
+       API_SCREENTOCLIENT, API_CHILDFROMPOINT, API_LASTPOPUP, API_MOVEWINDOW, API_ENABLEWINDOW, API_TABTEXT, API_GETWINDOWLONG, API_SETWINDOWLONG, API_SETLASTERROR, API_LOCALTIME, API_LOPEN, API_LREAD, API_LCLOSE, API_LLSEEK, API_LCREAT, API_LWRITE, API_FINDFIRST, API_FINDCLOSE,
 #endif
        API_CHARNEXT, API_CHARPREV, API_STRCPYN, API_STRCMPI, API_STRCAT,
        API_FILETITLE, API_DATEFORMAT, API_TIMEFORMAT, API_LOCALEINFO,
@@ -191,7 +191,9 @@ static struct api { const char *dll; const char *name; unsigned argc; U32 iat; }
     {"KERNEL32.DLL","_lclose",1,0},
     {"KERNEL32.DLL","_llseek",3,0},
     {"KERNEL32.DLL","_lcreat",2,0},
-    {"KERNEL32.DLL","_lwrite",3,0}
+    {"KERNEL32.DLL","_lwrite",3,0},
+    {"KERNEL32.DLL","FindFirstFileA",2,0},
+    {"KERNEL32.DLL","FindClose",1,0}
 #endif
     ,{"USER32.DLL","CharNextA",1,0},
     {"USER32.DLL","CharPrevA",2,0},
@@ -875,7 +877,8 @@ static const char *local_clock_api(U32 address,U32 *result)
 #include "file-io.h"
 typedef char file_api_order[(API_LOPEN+W32_FILE_READ==API_LREAD&&
     API_LOPEN+W32_FILE_CLOSE==API_LCLOSE&&API_LOPEN+W32_FILE_SEEK==API_LLSEEK&&
-    API_LOPEN+W32_FILE_CREATE==API_LCREAT&&API_LOPEN+W32_FILE_WRITE==API_LWRITE)?1:-1];
+    API_LOPEN+W32_FILE_CREATE==API_LCREAT&&API_LOPEN+W32_FILE_WRITE==API_LWRITE&&
+    API_LOPEN+W32_FILE_FIND==API_FINDFIRST&&API_LOPEN+W32_FILE_FIND_CLOSE==API_FINDCLOSE)?1:-1];
 int w32_file_span(U32 addr,unsigned n,int writable)
 {
     return ascii_span(addr,n,writable?P_WRITE:P_READ);
@@ -1604,6 +1607,8 @@ static const char *win_api(struct cpu *c, unsigned api, U32 *a)
     case API_LLSEEK:
     case API_LCREAT:
     case API_LWRITE:
+    case API_FINDFIRST:
+    case API_FINDCLOSE:
         return w32_files_api(api-API_LOPEN,a,&c->r[0],&local_last_error);
     case API_LOCALTIME:
         return local_clock_api(a[0],&c->r[0]);
@@ -3006,7 +3011,7 @@ int main(int argc, char **argv)
 #endif
         return 126; }
 #ifdef W32_WIDE_GUI
-    w32_files_prepare(apis[API_LOPEN].iat!=0,apis[API_LCREAT].iat!=0);
+    w32_files_prepare(apis[API_LOPEN].iat!=0||apis[API_FINDFIRST].iat!=0,apis[API_LCREAT].iat!=0);
 #endif
     error = run_pe(&result);
 #if !defined(W32_ELKS_WIDE) || defined(W32_WIDE_GUI)

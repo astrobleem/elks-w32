@@ -111,3 +111,52 @@ static void output_close(struct output_model *m)
 {
     m->active=0;
 }
+
+
+/* One exact-name metadata search is independent of the four HFILE slots.
+   A different token is issued for each lifetime. No enumeration state. */
+#define FILE_FIND_BASE 0x63000000uL
+#define FIND_DATA_SIZE 320u
+struct find_model { U32 handle,next; };
+static int find_available(const struct find_model *m)
+{
+    return !m->handle&&m->next<FILE_TOKEN_LIMIT;
+}
+static U32 find_claim(struct find_model *m)
+{
+    if(!find_available(m))return 0;
+    return m->handle=FILE_FIND_BASE+ ++m->next;
+}
+static int find_close(struct find_model *m,U32 handle)
+{
+    if(!handle||m->handle!=handle)return 0;
+    m->handle=0;return 1;
+}
+static void find_put32(unsigned char *p,U32 n)
+{
+    unsigned i;
+    for(i=0;i<4u;++i){p[i]=(unsigned char)n;n>>=8;}
+}
+/* Convert unsigned ELKS Unix seconds to UTC FILETIME, using only bounded
+   32-bit limbs. The fixed base represents 1970-01-01 since 1601-01-01. */
+static void find_filetime(unsigned char *p,U32 seconds)
+{
+    U32 lo=0xd53e8000uL,hi=0x019db1deuL,m=10000000uL;
+    U32 plo=seconds,phi=0,old;
+    while(m){
+        if(m&1u){old=lo;lo+=plo;hi+=phi+(lo<old);}
+        phi=(phi<<1)|(plo>>31);plo<<=1;m>>=1;
+    }
+    find_put32(p,lo);find_put32(p+4,hi);
+}
+/* Minix v1 doesn't separately persist birth and access times. Leave those
+   fields zero; don't substitute inode change time or fabricated timestamps.
+   The actual persisted modification time is converted even if epoch zero. */
+static void find_data(unsigned char *p,const char *name,U32 size,U32 mtime,int writable)
+{
+    memset(p,0,FIND_DATA_SIZE);
+    find_put32(p,writable?0x80uL:1uL);
+    find_filetime(p+20,mtime);
+    find_put32(p+32,size);
+    memcpy(p+44,name,strlen(name)+1u);
+}
