@@ -3,7 +3,7 @@
 #include <stdint.h>
 int w32_display_open(void);
 unsigned w32_system_metric(unsigned index);
-int w32_window_open(const char *title, int x, int y, int w, int h, unsigned long background);
+int w32_window_open(const char *title, int x, int y, int w, int h, unsigned long background, unsigned maximize_box);
 int w32_window_show(void);
 int w32_window_minimize(void);
 #if defined(W32_ELKS_WIDE) && defined(W32_NANOX)
@@ -29,6 +29,7 @@ int w32_window_default_geometry(uint32_t *g);
 /* mode0 fixed-origin size, mode1 maximize, mode2 restore. Actual client dimensions committed only on verified change. */
 int w32_window_size(unsigned mode,const uint32_t *rect,unsigned *cw,unsigned *ch);
 int w32_window_zoomed(void);
+int w32_window_maxbox(void);
 #else
 int w32_window_cursor(int hide);
 #endif

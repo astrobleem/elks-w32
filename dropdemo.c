@@ -56,6 +56,9 @@ static void verify_drop(HANDLE h)
 }
 static LRESULT WINAPI proc(HWND w,UINT m,WPARAM wp,LPARAM lp)
 {
+#ifdef BOX_OWNER
+    if(m==0x0112u&&(wp==0xf030u||wp==0xf120u))ExitProcess(90);
+#endif
     if(m==WM_CREATE){
         colors[0]=CreateSolidBrush(RGB(87,255,255));
         colors[1]=CreateSolidBrush(RGB(255,87,255));
@@ -110,7 +113,11 @@ static WNDCLASS cls={0,proc,0,0,0,0,0,6,0,"DropWitness"};
 void entry(void)
 {
     HWND w;MSG msg;cls.hInstance=GetModuleHandleA(NULL);need(RegisterClass(&cls),74);
-    w=CreateWindow("DropWitness","Delegated file drop",WS_CAPTION|WS_SYSMENU,88,74,320,170,NULL,NULL,cls.hInstance,NULL);
+    w=CreateWindow("DropWitness","Delegated file drop",WS_CAPTION|WS_SYSMENU
+#ifdef BOX_OWNER
+                   |WS_MAXIMIZEBOX
+#endif
+                   ,88,74,320,170,NULL,NULL,cls.hInstance,NULL);
     need(w,75);ShowWindow(w,5);
     while(GetMessage(&msg,NULL,0,0)>0)DispatchMessage(&msg);
     ExitProcess((UINT)msg.wParam);

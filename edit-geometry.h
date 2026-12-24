@@ -30,6 +30,11 @@ static inline int owner_zoom_rect(unsigned mode,unsigned zoomed,
     else return 0;
     return owner_rect_fits(next,sw,sh);
 }
+/* Exact drawn 16 by 16 box, separated from the existing close box. */
+static inline int owner_maxbox_hit(int width,int x,int y)
+{
+    return x>=width-40&&x<width-24&&y>=3&&y<19;
+}
 /* 1 applied; 0 restored; -1 rollback could not be verified. */
 static int edit_move_transaction(const struct edit_move_rect *old,const struct edit_move_rect *next,
                 void (*apply)(const struct edit_move_rect *),int (*query)(struct edit_move_rect *))

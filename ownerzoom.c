@@ -37,6 +37,9 @@ extern int WINAPI lstrcmpA(const char*,const char*);
 static HINSTANCE module;
 static HWND child;
 static unsigned xpos=SX,ypos=SY,width=SW,height=SH,zoomed,phase,sizes,paints,paint_phase,updates,changes,menus;
+#ifdef BOX_OWNER
+static unsigned commands;
+#endif
 static DWORD first,last;
 static char got[16];
 static void __attribute__((noinline)) need(int ok,unsigned status){if(!ok)ExitProcess(status);}
@@ -79,6 +82,39 @@ static LRESULT WINAPI proc(HWND w,UINT m,WPARAM wp,LPARAM lp)
         child=CreateWindowExA(0,"EDIT","Alpha",EDIT_STYLE,12,20,180,78,w,EDIT_ID,module,0);
         need(child!=0,30);return 0;
     }
+#ifdef BOX_OWNER
+    if(m==0x0112u&&(wp==0xf030u||wp==0xf120u)){
+        unsigned before=paints;
+        need(LOWORD(lp)>=xpos+width-40u&&LOWORD(lp)<xpos+width-24u&&
+             HIWORD(lp)>=ypos+3u&&HIWORD(lp)<ypos+19u,69);
+        need(GetFocus()==child,70);
+        ++commands;
+        if(commands==1){
+            /* The guest receives the real command and may veto it. */
+            need(wp==0xf030u&&!phase&&!zoomed&&sizes==1,71);
+            InvalidateRect(w,0,FALSE);return 0;
+        }
+        if(commands==2){
+            need(wp==0xf030u&&!phase,72);
+            phase=zoomed=1;xpos=ypos=0;width=640;height=480;
+            need(DefWindowProc(w,m,wp,lp)==0,73);
+            need(sizes==2&&paints>before&&paint_phase==phase,74);
+            client(w);verifychild(w,width-52,96);text("Alpha",5,5);return 0;
+        }
+        if(commands==3){
+            need(wp==0xf120u&&phase==1,75);
+            /* Real preflight refusal: child does not fit the saved owner. */
+            need(DefWindowProc(w,m,wp,lp)==0&&sizes==2&&IsZoomed(w),76);
+            client(w);verifychild(w,width-52,96);
+            InvalidateRect(w,0,FALSE);return 0;
+        }
+        need(commands==4&&wp==0xf120u&&phase==1,77);
+        phase=2;zoomed=0;xpos=SX;ypos=SY;width=SW;height=SH;
+        need(DefWindowProc(w,m,wp,lp)==0,78);
+        need(sizes==3&&paints>before&&paint_phase==phase,79);
+        client(w);verifychild(w,180,78);text("Alpha",5,5);return 0;
+    }
+#endif
     if(m==WM_SIZE){
         need(wp==(zoomed?2u:0u),31);
         need(LOWORD(lp)==width-4u,32);need(HIWORD(lp)==height-24u-DY,32);client(w);
@@ -100,6 +136,9 @@ static LRESULT WINAPI proc(HWND w,UINT m,WPARAM wp,LPARAM lp)
         PAINTSTRUCT ps;HDC d=BeginPaint(w,&ps);HGDIOBJ old;
         COLORREF color=phase==0?RGB(255,87,87):phase==1?RGB(87,255,255):
                       phase==2?RGB(255,87,255):phase==3?RGB(87,255,87):RGB(255,255,87);
+#ifdef BOX_OWNER
+        if((commands==1&&phase==0)||(commands==3&&phase==1))color=RGB(255,255,87);
+#endif
         HBRUSH b=CreateSolidBrush(color);
         unsigned cw=width-4,ch=height-24-DY;
         need(d&&b,41);need(ps.rcPaint.right==(int)cw&&ps.rcPaint.bottom==(int)ch,42);
@@ -139,9 +178,16 @@ static WNDCLASS cls={0,proc,0,0,0,0,0,6,
     "ZoomOwner"};
 void entry(void)
 {
-    HWND w;MSG msg;unsigned before;
+    HWND w;MSG msg;
+#ifndef BOX_OWNER
+    unsigned before;
+#endif
     cls.hInstance=module=GetModuleHandleA(0);need(RegisterClass(&cls),52);
-    w=CreateWindow("ZoomOwner","Owned maximize witness",WS_CAPTION|WS_SYSMENU,
+    w=CreateWindow("ZoomOwner","Owned maximize witness",WS_CAPTION|WS_SYSMENU
+#ifdef BOX_OWNER
+                   |WS_MAXIMIZEBOX
+#endif
+                   ,
                    SX,SY,SW,SH,0,0,module,0);
     need(w&&sizes==1,53);need(!IsZoomed(w),54);
     need(!ShowWindow(w,3),54);need(sizes==1&&!IsZoomed(w),55);
@@ -151,6 +197,13 @@ void entry(void)
     while(GetMessage(&msg,0,0,0)>0){
         TranslateMessage(&msg);DispatchMessage(&msg);
         if(msg.hwnd==child&&msg.message==WM_KEYDOWN){
+#ifdef BOX_OWNER
+            if(msg.wParam==0x74u&&phase==1){
+                need(commands==3&&IsZoomed(w),80);
+                need(MoveWindow(child,12,20,120,64,TRUE),81);
+                verifychild(w,120,64);
+            }else
+#else
             if(msg.wParam==0x70u&&phase==0){
                 before=paints;phase=zoomed=1;xpos=ypos=0;width=640;height=480;
                 need(ShowWindow(w,3),57);
@@ -169,7 +222,9 @@ void entry(void)
                 need(ShowWindow(w,9),64);
                 need(sizes==3&&paints>before&&paint_phase==phase,65);
                 client(w);verifychild(w,180,78);text("Alpha",5,5);
-            }else if(msg.wParam==27){
+            }else
+#endif
+            if(msg.wParam==27){
                 need(phase==FINISH&&sizes==3&&updates==1&&changes==1,66);
 #ifdef WITH_MENU
                 need(menus==1,67);
@@ -178,5 +233,8 @@ void entry(void)
             }
         }
     }
+#ifdef BOX_OWNER
+    need(commands==4&&phase==FINISH&&sizes==3&&updates==1&&changes==1,82);
+#endif
     ExitProcess((UINT)msg.wParam);
 }

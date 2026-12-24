@@ -15,6 +15,8 @@ int w32_guest_scan(uint32_t addr,uint8_t *buf,unsigned limit,unsigned *len,unsig
 int w32_guest_overlaps(uint32_t a,uint32_t na,uint32_t b,uint32_t nb);
 const char *w32_text_api(unsigned api,uint32_t *a,uint32_t *result,uint32_t *last_error);
 #if defined(W32_ELKS_WIDE) && defined(W32_NANOX)
+unsigned w32_command_basename(const char *path,uint8_t *out);
+int w32_caption_args(uint32_t msg,uint32_t wp,uint32_t lp,char *title);
 const char *w32_local_clock_api(uint32_t address,uint32_t *result);
 #endif
 #endif

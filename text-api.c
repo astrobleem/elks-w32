@@ -219,6 +219,41 @@ const char *w32_local_clock_api(U32 address,U32 *result)
 }
 #endif
 
+/* Caption validation uses the same checked guest-copy boundary. */
+#if defined(W32_ELKS_WIDE) && defined(W32_NANOX)
+#include "legacy-text.h"
+/* Cold setup: emit exactly the quoted basename into the fixed 81-byte
+ * runtime buffer. No filesystem access or host path exposure. */
+unsigned w32_command_basename(const char *path,U8 *out)
+{
+    const char *name=path,*p;
+    unsigned n=1;
+    for(p=path;*p;++p)if(*p=='/'||*p=='\\')name=p+1;
+    if(!*name)return 0;
+    out[0]='"';
+    while(*name) {
+        unsigned c=(U8)*name++;
+        if(c<32||c>126||c=='"'||n>=79u)return 0;
+        out[n++]=(U8)c;
+    }
+    out[n++]='"';out[n++]=0;
+    return n;
+}
+int w32_caption_args(U32 msg,U32 wp,U32 lp,char *title)
+{
+    unsigned i;
+    if(msg==0x000cu){
+        title[0]=0;
+        if(wp||(lp&&!w32_guest_ansi(lp,title,49u)))return 0;
+        for(i=0;title[i];++i)if((unsigned char)title[i]<32u||(unsigned char)title[i]>126u)return 0;
+        return 1;
+    }
+    if(msg==0x000du)
+        return wp<=1024uL&&(!wp||w32_guest_span(lp,(unsigned)wp,1));
+    return msg==0x000eu&&!wp&&!lp;
+}
+#endif
+
 const char *w32_text_api(unsigned api,U32 *a,U32 *result,U32 *last_error)
 {
     if(api<=W32_TEXT_STRCAT)return ascii_api(api,a,result);

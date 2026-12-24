@@ -56,6 +56,7 @@ typedef struct {
 #define WS_CAPTION 0x00c00000u
 #define WS_SYSMENU 0x00080000u
 #define WS_MINIMIZEBOX 0x00020000u
+#define WS_MAXIMIZEBOX 0x00010000u
 #define HORZRES 8
 #define VERTRES 10
 #define NUMCOLORS 24

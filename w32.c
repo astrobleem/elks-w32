@@ -7,6 +7,7 @@
 #include <stdio.h>
 #include <string.h>
 #include "wire-store.h"
+#include "text-api.h"
 
 typedef uint8_t U8;
 typedef uint16_t U16;
@@ -647,17 +648,8 @@ static __attribute__((noinline)) int gui_commit(U32 addr,U8 *wire,U32 n)
    or host directory. The virtual string is never guest-writable. */
 static int setup_command_line(const char *path)
 {
-    const char *name=path,*p;
-    unsigned n=1;
-    for(p=path;*p;++p)if(*p=='/'||*p=='\\')name=p+1;
-    if(!*name)return 0;
-    command_line[0]='"';
-    while(*name) {
-        unsigned c=(U8)*name++;
-        if(c<32||c>126||c=='"'||n>=sizeof command_line-2u)return 0;
-        command_line[n++]=(U8)c;
-    }
-    command_line[n++]='"';command_line[n++]=0;
+    unsigned n=w32_command_basename(path,command_line);
+    if(!n)return 0;
     command_length=n;return 1;
 }
 #endif
@@ -703,7 +695,6 @@ int w32_guest_ansi(U32 addr,char *out,unsigned cap)
 }
 /* Checked copy boundary for the bounded text/clock/legacy file APIs.
  * Only the interpreter translates virtual addresses. */
-#include "text-api.h"
 typedef char text_api_order[(API_CHARNEXT+W32_TEXT_CHARPREV==API_CHARPREV&&
     API_CHARNEXT+W32_TEXT_STRCPYN==API_STRCPYN&&API_CHARNEXT+W32_TEXT_STRCMPI==API_STRCMPI&&
     API_CHARNEXT+W32_TEXT_STRCAT==API_STRCAT&&API_CHARNEXT+W32_TEXT_FILETITLE==API_FILETITLE&&
@@ -1261,15 +1252,19 @@ static const char *main_enable_change(struct cpu *c,unsigned enabled)
 }
 static const char *main_size_change(struct cpu *c,unsigned mode,const U32 *rect)
 {
+    unsigned api_result=!(mode&4u);
     int k;
+    mode&=3u;
     c->r[0]=0;
     if(!visible||iconic||painting||common_live||modal_active||dispatchable||
        main_enable_busy||main_resize_busy||c->depth==MAX_CALLBACKS)return 0;
     k=w32_window_size(mode,rect,&winw,&winh);
     if(k<0)return "Nano-X owner resize rollback or focus could not be verified";
-    if(k!=1){c->r[0]=k==2;return 0;}
+    if(k!=1){c->r[0]=k==2&&api_result;return 0;}
     main_resize_busy=paint_pending=paint_erase=initial_invalid=1;
-    return start_callback(c,CB_MAIN_RESIZE,WM_SIZE,mode==1u?2u:0u,((U32)winh<<16)|winw)?0:"cannot notify resized owner";
+    if(!start_callback(c,CB_MAIN_RESIZE,WM_SIZE,mode==1u?2u:0u,((U32)winh<<16)|winw))
+        return "cannot notify resized owner";
+    c->frames[c->depth-1u].value=api_result;return 0;
 }
 /* ABORTPROC is a two-argument guest stdcall procedure. The only resume
  * target is our existing interpreted sentinel; the printer is suspended
@@ -1389,13 +1384,14 @@ static const char *finish_callback(struct cpu *c)
         main_enable_busy=0;c->r[0]=frame.value;break;
     case CB_MAIN_RESIZE:
         if(painting||common_live)return "owned resize callback left a drawing context";
-        if(!window_live||iconic){main_resize_busy=0;c->r[0]=1;break;}
+        if(!window_live||iconic){main_resize_busy=0;c->r[0]=frame.value;break;}
         w32_window_take_exposure();
         paint_pending=paint_erase=initial_invalid=0;next_paint_erase=1;
-        return start_callback(c,CB_MAIN_RESIZE_PAINT,WM_PAINT,0,0)?0:"cannot repaint resized owner";
+        if(!start_callback(c,CB_MAIN_RESIZE_PAINT,WM_PAINT,0,0))return "cannot repaint resized owner";
+        c->frames[c->depth-1u].value=frame.value;break;
     case CB_MAIN_RESIZE_PAINT:
         if(painting||common_live)return "owned resize paint left a drawing context";
-        main_resize_busy=0;c->r[0]=1;break;
+        main_resize_busy=0;c->r[0]=frame.value;break;
     case CB_MAIN_TEXT:
         /* Synchronous owned guest procedure return, not a native pointer.
            SetWindowTextA normalizes its Boolean; direct messages retain the
@@ -1503,21 +1499,6 @@ static const char *tabbed_api(U32 *a,U32 *result)
     dc.fixed=font_kind(d->font);dc.memory=d==&memory_dc;dc.opaque=d->bk_mode==OPAQUE;
     dc.text_color=d->text_color;dc.bk_color=d->bk_color;
     return w32_tab_draw(a,&dc,result);
-}
-#endif
-#ifdef W32_WIDE_GUI
-static int caption_args(U32 msg,U32 wp,U32 lp,char *title)
-{
-    unsigned i;
-    if(msg==WM_SETTEXT){
-        title[0]=0;
-        if(wp||(lp&&!w32_guest_ansi(lp,title,49u)))return 0;
-        for(i=0;title[i];++i)if((unsigned char)title[i]<32u||(unsigned char)title[i]>126u)return 0;
-        return 1;
-    }
-    if(msg==WM_GETTEXT)
-        return wp<=1024uL&&(!wp||wide_guest_writable(lp,(unsigned)wp));
-    return msg==WM_GETTEXTLENGTH&&!wp&&!lp;
 }
 #endif
 static const char *win_api(struct cpu *c, unsigned api, U32 *a)
@@ -1645,7 +1626,7 @@ dialog_edit_message:
         if(!owned_main){local_last_error=1400;return 0;}
         if(modal_active||common_live||(message==WM_SETTEXT&&painting)){local_last_error=50;return 0;}
         if(api==API_GETTEXT&&!wp)return 0;
-        if(!caption_args(message,wp,lp,title)){local_last_error=87;return 0;}
+        if(!w32_caption_args(message,wp,lp,title)){local_last_error=87;return 0;}
         if(!start_callback(c,CB_MAIN_TEXT,message,wp,lp))return "cannot dispatch owned caption message";
         c->frames[c->depth-1u].value=api==API_SETTEXT;return 0;
     }
@@ -2124,8 +2105,13 @@ dialog_edit_message:
             !guest_string(a[1],name,sizeof name) || strcmp(name,class_name) ||
             !guest_string(a[2],title,sizeof title))
             return "unsupported CreateWindowExA";
-        if(a[3]!=0x00c80000uL&&a[3]!=0x00ca0000uL)
-            return "unsupported top-level style: fixed caption/system menu, optional programmatic minimize";
+        if((a[3]&~0x00030000uL)!=0x00c80000uL||
+#ifdef W32_WIDE_GUI
+           (a[3]&0x00030000uL)==0x00030000uL
+#else
+           (a[3]&0x00010000uL)
+#endif
+          )return "unsupported top-level style: fixed caption/system menu, optional minimize OR maximize box";
 #ifdef W32_WIDE_GUI
         if(a[4]==W32_CW_DEFAULT||a[6]==W32_CW_DEFAULT){
             pen=w32_window_default_geometry(a+4);
@@ -2139,7 +2125,7 @@ dialog_edit_message:
         if(!w32_menu_load(class_menu_id))return "invalid or unsupported RT_MENU resource";
 #endif
 #ifdef W32_NANOX
-        if (!w32_window_open(title,(int)a[4],(int)a[5],(int)a[6],(int)a[7],class_background))
+        if (!w32_window_open(title,(int)a[4],(int)a[5],(int)a[6],(int)a[7],class_background,(unsigned)((a[3]>>16)&1u)))
             return 0;
 #else
         return "CreateWindowExA: Nano-X backend unavailable";
@@ -2175,7 +2161,7 @@ dialog_edit_message:
             "cannot call WM_NCCREATE";
     case API_SHOW:
         /* Single-owner visibility; bounded visible max/restore in wide GUI.
-           No interactive minimize/maximize buttons or taskbar. */
+           No interactive minimize or taskbar. */
         c->r[0]=0;
 #ifdef W32_WIDE_GUI
         if(modal_active)return 0;
@@ -2336,6 +2322,9 @@ dialog_edit_message:
 #ifdef W32_WIDE_GUI
         if(posted){last_wp=item.wp;last_lp=item.lp;}
         else if(m==0x0233u){last_wp=W32_DROP_BASE+key;last_lp=0;}
+        else if(m==WM_SYSCOMMAND&&(key==0xf030u||key==0xf120u)){
+            last_lp=((U32)mods<<16)|character;mods=character=0;
+        }
         else if(w32_dialog_handle()&&target==w32_dialog_handle()&&m==WM_COMMAND){
             last_lp=w32_dialog_event_child();last_wp|=(U32)w32_dialog_event_notification()<<16;
         }
@@ -2987,7 +2976,7 @@ dialog_edit_message:
             const char *caption;
             c->r[0]=0;
             if(destroying||common_live||(a[1]==WM_SETTEXT&&painting))return 0;
-            if(!caption_args(a[1],a[2],a[3],title)){local_last_error=87;return 0;}
+            if(!w32_caption_args(a[1],a[2],a[3],title)){local_last_error=87;return 0;}
             if(a[1]==WM_SETTEXT){
                 pen=w32_window_set_caption(title);
                 if(pen<0)return "Nano-X caption rollback could not be verified";
@@ -3002,6 +2991,11 @@ dialog_edit_message:
             p=GUI_OUT(a[3],n+1u);if(!p)return "invalid owned caption output";
             memcpy(p,caption,n);p[n]=0;GUI_COMMIT(a[3],n+1u);c->r[0]=n;return 0;
         }
+#endif
+#ifdef W32_WIDE_GUI
+        if(owned_main&&a[1]==WM_SYSCOMMAND&&w32_window_maxbox()&&
+           (a[2]==0xf030u||a[2]==0xf120u))
+            return main_size_change(c,a[2]==0xf030u?5u:6u,0);
 #endif
         if(a[1]==WM_SYSCOMMAND&&(a[2]&0xfff0u)==SC_CLOSE) {
 #ifdef W32_WIDE_GUI

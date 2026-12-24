@@ -67,6 +67,12 @@ int main(void)
         assert(edit_move_transaction(&full,&saved,apply,query)==0&&edit_rect_equal(&screen,&full));
         puts("Exact full-screen targets, saved restore, state refusals and both partial rollbacks passed");
     }
+    {
+        int w,x,y;
+        for(w=128;w<=1024;w+=128)for(x=w-44;x<=w-20;++x)for(y=-1;y<22;++y)
+            assert(owner_maxbox_hit(w,x,y)==(x>=w-40&&x<w-24&&y>=3&&y<19));
+        puts("Caption maximize box exact rectangle, border and separation passed");
+    }
     puts("Owned rectangle transaction exact success, partial rollback, query rollback, and failed rollback passed");
     return 0;
 }

@@ -26,6 +26,7 @@ static GR_WINDOW_ID edit_window;
 static unsigned edit_cols,edit_rows,edit_cellw,edit_cellh,edit_viewx,edit_viewy;
 static unsigned focus_before_popup,close_disabled,main_disabled,disabled_focus,owner_zoomed;
 static struct edit_move_rect owner_restore;
+static unsigned maximize_box,zoom_armed;
 #define OWNER_INPUT (GR_EVENT_MASK_KEY_DOWN|GR_EVENT_MASK_KEY_UP|GR_EVENT_MASK_BUTTON_UP|GR_EVENT_MASK_CLOSE_REQ)
 #define EDIT_INPUT (GR_EVENT_MASK_BUTTON_DOWN|GR_EVENT_MASK_BUTTON_UP|GR_EVENT_MASK_KEY_DOWN|GR_EVENT_MASK_KEY_UP)
 #define EDIT_PAINT (GR_EVENT_MASK_EXPOSURE|GR_EVENT_MASK_FOCUS_IN|GR_EVENT_MASK_FOCUS_OUT)
@@ -35,6 +36,7 @@ static int client_top=22;
 #define CLIENT_TOP client_top
 static void menu_close_popup(void);
 static void draw_close_button(void);
+static void draw_zoom_button(void);
 #else
 #define CLIENT_TOP 22
 #endif
@@ -231,7 +233,7 @@ int w32_display_open(void)
     text_opaque=0;text_bg_valid=0;active_font=0;fixed_font=0;held_valid=0;transparent_cursor=0;
 #if defined(W32_ELKS_WIDE) && defined(W32_NANOX)
     ibeam_cursor=wait_cursor=0;popup_window=0;popup_index=pending_popup=-1;
-    active_menu=0;active_icon=0;client_top=22;active_edit=0;edit_window=0;focus_before_popup=0;close_disabled=owner_zoomed=0;
+    active_menu=0;active_icon=0;client_top=22;active_edit=0;edit_window=0;focus_before_popup=0;close_disabled=owner_zoomed=maximize_box=zoom_armed=0;
 #endif
     palette_valid=pixel_valid=0;
     memset(font_metrics,0,sizeof font_metrics);
@@ -248,9 +250,10 @@ unsigned w32_system_metric(unsigned index)
     if(index==4)return 20u;
     return 0;
 }
-int w32_window_open(const char *title, int x, int y, int w, int h, unsigned long background)
+int w32_window_open(const char *title, int x, int y, int w, int h, unsigned long background,unsigned maxbox)
 {
     GR_WINDOW_INFO info;
+    GR_EVENT_MASK mask;
     if(win||!w32_display_open())return 0;
     if(w<128||h<80||x<0||y<0||x>screen_width-w||y>screen_height-h)return 0;
     win = GrNewWindowEx(GR_WM_PROPS_NODECORATE | GR_WM_PROPS_NOMOVE | GR_WM_PROPS_NORESIZE,
@@ -263,12 +266,24 @@ int w32_window_open(const char *title, int x, int y, int w, int h, unsigned long
         GrDestroyWindow(win);win=0;return 0;
     }
     ww = w; wh = h;
-    strcpy(caption, title);
-    GrSelectEvents(win, GR_EVENT_MASK_EXPOSURE | GR_EVENT_MASK_KEY_DOWN |
 #if defined(W32_ELKS_WIDE) && defined(W32_NANOX)
-                         GR_EVENT_MASK_KEY_UP |
+    maximize_box=maxbox;
+#else
+    (void)maxbox;
 #endif
-                         GR_EVENT_MASK_BUTTON_UP | GR_EVENT_MASK_CLOSE_REQ);
+    strcpy(caption, title);
+    mask=GR_EVENT_MASK_EXPOSURE | GR_EVENT_MASK_KEY_DOWN |
+#if defined(W32_ELKS_WIDE) && defined(W32_NANOX)
+                         GR_EVENT_MASK_KEY_UP | (maximize_box?GR_EVENT_MASK_BUTTON_DOWN:0) |
+#endif
+                         GR_EVENT_MASK_BUTTON_UP | GR_EVENT_MASK_CLOSE_REQ;
+    GrSelectEvents(win,mask);
+#if defined(W32_ELKS_WIDE) && defined(W32_NANOX)
+    if(maximize_box){
+        GrFlush();GrGetWindowInfo(win,&info);
+        if(info.wid!=win||info.eventmask!=mask){GrDestroyWindow(win);win=0;maximize_box=0;return 0;}
+    }
+#endif
     return 1;
 }
 int w32_window_show(void)
@@ -291,7 +306,7 @@ int w32_window_minimize(void)
     GR_WINDOW_INFO info;
     if(!win)return 0;
 #if defined(W32_ELKS_WIDE) && defined(W32_NANOX)
-    menu_close_popup();w32_drop_cancel();
+    menu_close_popup();w32_drop_cancel();zoom_armed=0;
 #endif
     GrUnmapWindow(win);
     GrFlush();GrGetWindowInfo(win,&info);
@@ -435,6 +450,7 @@ int w32_window_default_geometry(uint32_t *g)
     return default_window_geometry(g,(unsigned)screen_width,(unsigned)screen_height);
 }
 int w32_window_zoomed(void){return win&&owner_zoomed;}
+int w32_window_maxbox(void){return maximize_box;}
 /* Only the actual single mapped owner; ordinary size keeps its origin.
  * Maximize/restore resolve internal rectangles, not arbitrary positions. */
 int w32_window_size(unsigned mode,const uint32_t *rect,unsigned *cw,unsigned *ch)
@@ -469,7 +485,7 @@ int w32_window_size(unsigned mode,const uint32_t *rect,unsigned *cw,unsigned *ch
     result=edit_move_transaction(&old,&next,mode?owner_zoom_apply:owner_resize_apply,owner_resize_query);
     if(result<0)return -1;
     if(result){
-        ww=next.w;wh=next.h;
+        zoom_armed=0;ww=next.w;wh=next.h;
         if(edit_window){
             child.outer_x+=(unsigned)(next.x-old.x);child.x+=(unsigned)(next.x-old.x);
             child.outer_y+=(unsigned)(next.y-old.y);child.y+=(unsigned)(next.y-old.y);
@@ -528,7 +544,7 @@ static int owned_input(int enabled)
 {
     /* Evaluate all three even if one fails, so a rollback checks every
        owned resource instead of leaving an ambiguous partial transition. */
-    int a=owner_input(win,GR_EVENT_MASK_EXPOSURE,OWNER_INPUT,enabled);
+    int a=owner_input(win,GR_EVENT_MASK_EXPOSURE,OWNER_INPUT|(maximize_box?GR_EVENT_MASK_BUTTON_DOWN:0),enabled);
     int b=owner_input(edit_window,EDIT_PAINT,EDIT_INPUT,enabled);
     int d=w32_drop_input(enabled);
     return a&&b&&d;
@@ -547,7 +563,7 @@ int w32_window_enable(int enabled)
     enabled=enabled!=0;
     if(enabled==!main_disabled)return 1;
     if(!enabled){
-        menu_close_popup();w32_drop_cancel();before=w32_window_focus();
+        menu_close_popup();w32_drop_cancel();zoom_armed=0;before=w32_window_focus();
     }
     if(!owned_input(enabled)){
         if(!owned_input(!enabled))return -1;
@@ -882,6 +898,28 @@ int w32_window_event(unsigned *msg, unsigned *key, unsigned *character)
             if(!w32_window_set_focus(EDIT_HWND))return 0;
             continue;
         }
+        /* The caption box is a real press/release gesture on the exact
+           owned title resource. A drag out, right click, disabled owner
+           or existing popup/drop/dialog cannot send a system command. */
+        if(maximize_box&&(ev.type==GR_EVENT_TYPE_BUTTON_DOWN||ev.type==GR_EVENT_TYPE_BUTTON_UP)&&
+           ev.button.wid==win){
+            int inside=ev.button.subwid==win&&owner_maxbox_hit(ww,ev.button.x,ev.button.y);
+            int ready=!popup_window&&pending_popup<0&&!w32_dialog_handle()&&!w32_drop_title_limit();
+            unsigned was=zoom_armed;
+            zoom_armed=ev.type==GR_EVENT_TYPE_BUTTON_DOWN&&inside&&ready&&
+                ev.button.changebuttons==GR_BUTTON_L&&ev.button.buttons==GR_BUTTON_L;
+            if(inside||was){
+                if(ev.type==GR_EVENT_TYPE_BUTTON_UP&&popup_window)menu_close_popup();
+                if(ev.type==GR_EVENT_TYPE_BUTTON_UP&&inside&&was&&ready&&
+                   ev.button.changebuttons==GR_BUTTON_L&&!ev.button.buttons){
+                    *msg=0x0112;*key=owner_zoomed?0xf120u:0xf030u;
+                    /* System-command mouse coordinates, not character/modifier data. */
+                    *character=(unsigned)ev.button.rootx;*mods=(unsigned)ev.button.rooty;
+                    return 1;
+                }
+                continue;
+            }
+        }
         if(active_menu) {
             if(popup_window&&ev.type==GR_EVENT_TYPE_EXPOSURE&&ev.exposure.wid==popup_window) {
                 menu_draw_popup();w32_window_flush();continue;
@@ -976,21 +1014,46 @@ int w32_window_event(unsigned *msg, unsigned *key, unsigned *character)
     }
 }
 #if defined(W32_ELKS_WIDE) && defined(W32_NANOX)
-int w32_window_accept_drop(int accept){return !main_disabled&&w32_drop_accept(win,(unsigned)ww,accept);}
+int w32_window_accept_drop(int accept)
+{
+    int ok;
+    if(main_disabled)return 0;
+    ok=w32_drop_accept(win,(unsigned)ww-(maximize_box?20u:0u),accept);
+    if(maximize_box){zoom_armed=0;draw_zoom_button();GrFlush();}
+    return ok;
+}
 void w32_window_set_icon(const struct w32_icon *icon){active_icon=icon;}
 /* Classic AND/XOR is composed over our already-painted solid titlebar;
    identical-color runs avoid individual draw requests. */
 static void draw_title(void)
 {
-    unsigned n=(unsigned)strlen(caption),tw,th,limit=w32_drop_title_limit();
+    unsigned n=(unsigned)strlen(caption),tw,th,limit=w32_drop_title_limit(),reserve=maximize_box?20u:0u;
     if(!active_icon){
-        while(n&&(!w32_gdi_text_size(0,caption,n,&tw,&th)||tw>(limit?limit-10u:(unsigned)(ww-30))))--n;
+        limit=limit?limit-10u:(unsigned)(ww-30)-reserve;
+        while(n&&(!w32_gdi_text_size(0,caption,n,&tw,&th)||tw>limit))--n;
         if(n)paint_text(win,8,5,caption,n,WHITE);
         return;
     }
     w32_icon_paint(win,gc,active_icon,5,3,1,0x00800000UL);
-    while(n&&(!w32_gdi_text_size(0,caption,n,&tw,&th)||tw>(limit?limit-28u:(unsigned)(ww-50))))--n;
+    limit=limit?limit-28u:(unsigned)(ww-50)-reserve;
+    while(n&&(!w32_gdi_text_size(0,caption,n,&tw,&th)||tw>limit))--n;
     if(n){paint_text(win,26,5,caption,n,WHITE);}
+}
+static void draw_zoom_button(void)
+{
+    int x=ww-40;
+    GR_COLOR ink;
+    if(!maximize_box)return;
+    ink=main_disabled||w32_drop_title_limit()?GR_RGB(87,87,87):BLACK;
+    paint_fill(win,x,3,16,16,GR_RGB(192,192,192));
+    if(owner_zoomed){
+        paint_rect(win,x+6,6,7,7,ink);
+        paint_fill(win,x+3,9,7,7,GR_RGB(192,192,192));
+        paint_rect(win,x+3,9,7,7,ink);
+    }else{
+        paint_rect(win,x+3,6,10,10,ink);
+        paint_fill(win,x+3,7,10,1,ink);
+    }
 }
 #endif
 static void draw_close_button(void)
@@ -1002,6 +1065,9 @@ static void draw_close_button(void)
     color(BLACK);
 #endif
     text(ww-16,4,"X",1);
+#if defined(W32_ELKS_WIDE) && defined(W32_NANOX)
+    draw_zoom_button();
+#endif
 }
 #if defined(W32_ELKS_WIDE) && defined(W32_NANOX)
 const char *w32_window_caption(void){return win?caption:0;}
@@ -1116,7 +1182,7 @@ void w32_window_close(void)
     if(popup_window)GrDestroyWindow(popup_window);
     popup_window=0;popup_index=pending_popup=-1;active_menu=0;active_icon=0;client_top=22;
     if(edit_window)GrDestroyWindow(edit_window);
-    edit_window=0;active_edit=0;focus_before_popup=main_disabled=disabled_focus=owner_zoomed=0;
+    edit_window=0;active_edit=0;focus_before_popup=main_disabled=disabled_focus=owner_zoomed=maximize_box=zoom_armed=0;
 #endif
     if(win)GrDestroyWindow(win);
     if(transparent_cursor)GrDestroyCursor(transparent_cursor);
