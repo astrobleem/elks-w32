@@ -9,6 +9,7 @@ struct w32_edit {
 };
 int w32_edit_open(struct w32_edit *edit,int x,int y,int w,int h);
 void w32_edit_redraw(void);
+int w32_edit_move(int x,int y,int w,int h);
 void w32_edit_close(void);
 unsigned w32_window_focus(void);
 int w32_window_set_focus(unsigned wanted);

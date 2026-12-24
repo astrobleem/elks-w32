@@ -12,6 +12,7 @@ static GR_CURSOR_ID transparent_cursor;
 static GR_CURSOR_ID ibeam_cursor,wait_cursor;
 #include "menu-nx.h"
 #include "edit-nx.h"
+#include "edit-geometry.h"
 static struct w32_menu *active_menu;
 static struct w32_edit *active_edit;
 static GR_WINDOW_ID edit_window;
@@ -436,6 +437,60 @@ int w32_edit_open(struct w32_edit *model,int x,int y,int w,int h)
     GrMapWindow(edit_window);GrFlush();GrGetWindowInfo(edit_window,&info);
     if(info.wid!=edit_window||!info.mapped){w32_edit_close();return 0;}
     return 1;
+}
+static int edit_move_query(struct edit_move_rect *r)
+{
+    GR_WINDOW_INFO i;
+    GrFlush();GrGetWindowInfo(edit_window,&i);
+    if(!edit_window||i.wid!=edit_window||i.parent!=win||i.bordersize||
+       i.x<2||i.y<CLIENT_TOP||i.width<48||i.height<22||
+       i.x>ww-2-i.width||i.y>wh-2-i.height)return 0;
+    r->x=i.x;r->y=i.y;r->w=i.width;r->h=i.height;return 1;
+}
+static void edit_move_apply(const struct edit_move_rect *r)
+{
+    /* Both calls target only the one known EDIT server resource. Query
+       afterward synchronizes the ordinary requests before committing. */
+    GrMoveWindow(edit_window,r->x,r->y);
+    GrResizeWindow(edit_window,r->w,r->h);
+}
+int w32_edit_move(int x,int y,int w,int h)
+{
+    struct edit_move_rect old,next;
+    struct w32_geometry parent;
+    unsigned cols,rows,focus,i,len=0,longest=0,lines=1,maxx,maxy;
+    int result;
+    if(!edit_window||!active_edit||!w32_window_geometry(1,&parent)||
+       x<0||y<0||w<48||h<22||w>(int)parent.width||h>(int)parent.height||
+       x>(int)parent.width-w||y>(int)parent.height-h||!edit_cellw||!edit_cellh)return 0;
+    cols=(unsigned)(w-6)/edit_cellw;rows=(unsigned)(h-4)/edit_cellh;
+    if(!cols||!rows||!edit_move_query(&old)||old.w!=(int)active_edit->width||
+       old.h!=(int)active_edit->height)return 0;
+    next.x=x+2;next.y=y+CLIENT_TOP;next.w=w;next.h=h;focus=w32_window_focus();
+    result=edit_move_transaction(&old,&next,edit_move_apply,edit_move_query);
+    if(result<0)return result;
+    if(result>0){
+        /* Only update layout after the requested server rectangle is verified.
+           Text, caret/anchor, notification and modified state stay intact. */
+        active_edit->width=(unsigned)w;active_edit->height=(unsigned)h;
+        edit_cols=cols;edit_rows=rows;
+        for(i=0;i<active_edit->len;++i){
+            if(active_edit->text[i]=='\r'){
+                if(len>longest)longest=len;
+                len=0;++lines;++i;
+            } else ++len;
+        }
+        if(len>longest)longest=len;
+        maxx=longest+1u>cols?longest+1u-cols:0;
+        maxy=lines>rows?lines-rows:0;
+        if(edit_viewx>maxx)edit_viewx=maxx;
+        if(edit_viewy>maxy)edit_viewy=maxy;
+    }
+    /* An ELKS move can unrealize/re-realize the child. Reassert only the
+       previously owned focus, not any unrelated window. */
+    if(focus&&w32_window_focus()!=focus&&!w32_window_set_focus(focus))return -1;
+    w32_edit_redraw();
+    return result;
 }
 void w32_edit_close(void)
 {

@@ -75,7 +75,7 @@ enum { API_EXIT, API_MESSAGE, API_MODULE, API_REGISTER, API_CREATE,
        API_DLGSETTEXT, API_DLGGETTEXT, API_DLGSENDMESSAGE,
        API_OLDTEXTSIZE, API_TEXTCHARSET,
        API_POSTMESSAGE, API_PEEKMESSAGE,
-       API_SCREENTOCLIENT, API_CHILDFROMPOINT, API_LASTPOPUP,
+       API_SCREENTOCLIENT, API_CHILDFROMPOINT, API_LASTPOPUP, API_MOVEWINDOW,
 #endif
        API_CHARNEXT, API_CHARPREV, API_STRCPYN, API_STRCMPI, API_STRCAT,
        API_FILETITLE, API_DATEFORMAT, API_TIMEFORMAT,
@@ -176,7 +176,8 @@ static struct api { const char *dll; const char *name; unsigned argc; U32 iat; }
     {"USER32.DLL","PeekMessageA",5,0},
     {"USER32.DLL","ScreenToClient",2,0},
     {"USER32.DLL","ChildWindowFromPoint",3,0},
-    {"USER32.DLL","GetLastActivePopup",1,0}
+    {"USER32.DLL","GetLastActivePopup",1,0},
+    {"USER32.DLL","MoveWindow",6,0}
 #endif
     ,{"USER32.DLL","CharNextA",1,0},
     {"USER32.DLL","CharPrevA",2,0},
@@ -1955,6 +1956,16 @@ static const char *win_api(struct cpu *c, unsigned api, U32 *a)
 #endif
         common_live=0;c->r[0]=1;return 0;
 #ifdef W32_WIDE_GUI
+    case API_MOVEWINDOW:
+        c->r[0]=0;
+        /* Only the existing owned EDIT and repaint=TRUE. The parent stays
+           fixed, and the child rectangle must remain within its client. */
+        if(!window_live||!edit_live||destroying||painting||common_live||iconic||
+           a[0]!=EDIT_HWND||!a[5]||a[1]>winw||a[2]>winh||
+           a[3]<48u||a[4]<22u||a[3]>winw-a[1]||a[4]>winh-a[2])return 0;
+        pen=w32_edit_move((int)a[1],(int)a[2],(int)a[3],(int)a[4]);
+        if(pen<0)return "Nano-X EDIT move rollback or focus could not be verified";
+        c->r[0]=(unsigned)pen;return 0;
     case API_LASTPOPUP:
         /* This Win32 subset owns no top-level popups. Its transient Nano-X
            menu surface is chrome, not a guest HWND. */

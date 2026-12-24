@@ -56,6 +56,11 @@ ChildWindowFromPoint:
 GetLastActivePopup:
     jmp *iat_GetLastActivePopup
 #endif
+#ifdef WITH_MOVE
+.globl MoveWindow
+MoveWindow:
+    jmp *iat_MoveWindow
+#endif
 .globl GetWindowTextA
 GetWindowTextA:
     jmp *iat_GetWindowTextA
@@ -161,6 +166,9 @@ ilt_USER32:
     .long api_ChildWindowFromPoint-0x400000
     .long api_GetLastActivePopup-0x400000
 #endif
+#ifdef WITH_MOVE
+    .long api_MoveWindow-0x400000
+#endif
     .long api_GetMenu-0x400000
     .long api_GetSubMenu-0x400000
     .long api_RegisterClassA-0x400000
@@ -217,6 +225,9 @@ iat_KillTimer: .long api_KillTimer-0x400000
 iat_ScreenToClient: .long api_ScreenToClient-0x400000
 iat_ChildWindowFromPoint: .long api_ChildWindowFromPoint-0x400000
 iat_GetLastActivePopup: .long api_GetLastActivePopup-0x400000
+#endif
+#ifdef WITH_MOVE
+iat_MoveWindow: .long api_MoveWindow-0x400000
 #endif
 iat_GetMenu: .long api_GetMenu-0x400000
 iat_GetSubMenu: .long api_GetSubMenu-0x400000
@@ -278,6 +289,10 @@ api_ChildWindowFromPoint: .word 0
     .asciz "ChildWindowFromPoint"
 api_GetLastActivePopup: .word 0
     .asciz "GetLastActivePopup"
+#endif
+#ifdef WITH_MOVE
+api_MoveWindow: .word 0
+    .asciz "MoveWindow"
 #endif
 api_ExitProcess: .word 0
     .asciz "ExitProcess"
