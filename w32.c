@@ -79,7 +79,7 @@ enum { API_EXIT, API_MESSAGE, API_MODULE, API_REGISTER, API_CREATE,
        API_DLGSETTEXT, API_DLGGETTEXT, API_DLGSENDMESSAGE,
        API_OLDTEXTSIZE, API_TEXTCHARSET,
        API_POSTMESSAGE, API_PEEKMESSAGE,
-       API_SCREENTOCLIENT, API_CHILDFROMPOINT, API_LASTPOPUP, API_MOVEWINDOW, API_ENABLEWINDOW, API_TABTEXT, API_GETWINDOWLONG, API_SETWINDOWLONG, API_SETLASTERROR, API_LOCALTIME, API_LOPEN, API_LREAD, API_LCLOSE, API_LLSEEK, API_LCREAT, API_LWRITE, API_FINDFIRST, API_FINDCLOSE, API_FOREGROUND, API_LOADICON, API_CREATEFONT, API_OPENCLIP, API_CLOSECLIP, API_CLIPFORMAT, API_REGMSG, API_GETSYSMENU, API_GETPROFILE, API_CREATEDIALOG, API_ISDIALOG, API_FINDTEXT, API_COMMDLGERROR, API_OPENFILEDIALOG, API_SAVEFILEDIALOG, API_SHELLABOUT, API_DIALOGBOX, API_ENDDIALOG, API_GETDLGITEM, API_CREATEFILE, API_SETMAPMODE, API_SETWINDOWEXT, API_SETVIEWPORTEXT, API_LPTODP, API_GETCURSORPOS, API_MESSAGEBEEP, API_DRAGACCEPT, API_DRAGQUERY, API_DRAGFINISH, API_PRINTCREATE, API_PRINTSTART, API_PRINTPAGE, API_PRINTPAGEEND, API_PRINTEND, API_PRINTABORT,
+       API_SCREENTOCLIENT, API_CHILDFROMPOINT, API_LASTPOPUP, API_MOVEWINDOW, API_ENABLEWINDOW, API_TABTEXT, API_GETWINDOWLONG, API_SETWINDOWLONG, API_SETLASTERROR, API_LOCALTIME, API_LOPEN, API_LREAD, API_LCLOSE, API_LLSEEK, API_LCREAT, API_LWRITE, API_FINDFIRST, API_FINDCLOSE, API_FOREGROUND, API_LOADICON, API_CREATEFONT, API_OPENCLIP, API_CLOSECLIP, API_CLIPFORMAT, API_REGMSG, API_GETSYSMENU, API_GETPROFILE, API_CREATEDIALOG, API_ISDIALOG, API_FINDTEXT, API_COMMDLGERROR, API_OPENFILEDIALOG, API_SAVEFILEDIALOG, API_SHELLABOUT, API_DIALOGBOX, API_ENDDIALOG, API_GETDLGITEM, API_CREATEFILE, API_SETMAPMODE, API_SETWINDOWEXT, API_SETVIEWPORTEXT, API_LPTODP, API_GETCURSORPOS, API_MESSAGEBEEP, API_DRAGACCEPT, API_DRAGQUERY, API_DRAGFINISH, API_PRINTCREATE, API_PRINTSTART, API_PRINTPAGE, API_PRINTPAGEEND, API_PRINTEND, API_PRINTABORT, API_PAGESETUP,
 #endif
        API_CHARNEXT, API_CHARPREV, API_STRCPYN, API_STRCMPI, API_STRCAT,
        API_FILETITLE, API_DATEFORMAT, API_TIMEFORMAT, API_LOCALEINFO,
@@ -232,7 +232,8 @@ static struct api { const char *dll; const char *name; unsigned argc; U32 iat; }
     {"GDI32.DLL","StartPage",1,0},
     {"GDI32.DLL","EndPage",1,0},
     {"GDI32.DLL","EndDoc",1,0},
-    {"GDI32.DLL","AbortDoc",1,0}
+    {"GDI32.DLL","AbortDoc",1,0},
+    {"COMDLG32.DLL","PageSetupDlgA",1,0}
 #endif
     ,{"USER32.DLL","CharNextA",1,0},
     {"USER32.DLL","CharPrevA",2,0},
@@ -738,6 +739,13 @@ int w32_guest_overlaps(U32 a,U32 na,U32 b,U32 nb){return overlaps(a,na,b,nb);}
 #include "bell-io.h"
 #include "drop-io.h"
 #include "print-io.h"
+U32 w32_print_global_copy(const U8 *from,unsigned n)
+{
+    U32 h=global_allocate(GMEM_MOVEABLE,n);
+    if(h)copy_owned_far(global_handle(h)->native,(U8 *)from,n,1);
+    return h;
+}
+void w32_print_global_free(U32 h){global_free(h);}
 typedef char file_api_order[(API_LOPEN+W32_FILE_READ==API_LREAD&&
     API_LOPEN+W32_FILE_CLOSE==API_LCLOSE&&API_LOPEN+W32_FILE_SEEK==API_LLSEEK&&
     API_LOPEN+W32_FILE_CREATE==API_LCREAT&&API_LOPEN+W32_FILE_WRITE==API_LWRITE&&
@@ -1508,15 +1516,22 @@ dialog_edit_message:
 #ifdef W32_WIDE_GUI
     if(api>=API_PRINTCREATE&&api<=API_PRINTABORT)
         return w32_print_api(api-API_PRINTCREATE,a,&c->r[0]);
-    if(w32_print_owns(a[0])){
-        if(api==API_DELETEDC)return w32_print_api(PRINT_DELETE,a,&c->r[0]);
-        if(api==API_TEXTOUT)return w32_print_api(PRINT_DRAW,a,&c->r[0]);
-        if(api==API_DEVCAPS)return w32_print_api(PRINT_CAPS,a,&c->r[0]);
-        if(api==API_BKMODE)return w32_print_api(PRINT_BKMODE,a,&c->r[0]);
-        if(api==API_TEXTMETRICS)return w32_print_api(PRINT_METRICS,a,&c->r[0]);
-        if(api==API_TEXTSIZE)return w32_print_api(PRINT_TEXTSIZE,a,&c->r[0]);
-        if(api==API_TEXTCHARSET)return w32_print_api(PRINT_CHARSET,a,&c->r[0]);
-        if(api==API_TABTEXT)return w32_print_api(PRINT_TAB,a,&c->r[0]);
+    {
+        struct w32_gdi_map *pm=w32_print_mapping(a[0]);
+        /* Compact route table in exact PRINT_DELETE..PRINT_TAB order.
+         * The existing importer still admits only the known API index;
+         * owned print tokens never route unrelated operations. */
+        static const U8 printer_apis[]={API_DELETEDC,API_TEXTOUT,API_DEVCAPS,API_BKMODE,
+                                        API_TEXTMETRICS,API_TEXTSIZE,API_TEXTCHARSET,API_TABTEXT};
+        typedef char printer_route_bounds[(API_COUNT<=256u&&
+            PRINT_DELETE+sizeof printer_apis-1u==PRINT_TAB)?1:-1];
+        (void)sizeof(printer_route_bounds);
+        if(pm){
+            if(api>=API_SETMAPMODE&&api<=API_LPTODP)
+                return w32_map_api(pm,api-API_SETMAPMODE,a,&c->r[0]);
+            for(unsigned pi=0;pi<sizeof printer_apis;++pi)if(api==printer_apis[pi])
+                return w32_print_api(PRINT_DELETE+pi,a,&c->r[0]);
+        }
     }
 #endif
     d=lookup_dc(a[0]);
@@ -1754,6 +1769,8 @@ dialog_edit_message:
         if(shown_main&&!common_live&&
            !painting&&!modal_active&&is_main)c->r[0]=w32_window_foreground()!=0;
         return 0;
+    case API_PAGESETUP:
+        w32_find_error_set(w32_print_setup(a[0],live_main?HWND_ONE:0,&c->r[0]));return 0;
     case API_COMMDLGERROR:
         c->r[0]=w32_find_error();return 0;
     case API_SHELLABOUT:
@@ -3222,7 +3239,7 @@ int main(int argc, char **argv)
 #ifdef W32_WIDE_GUI
     w32_resource_init(resource_rva,resource_size);
     w32_files_prepare(apis[API_LOPEN].iat!=0||apis[API_FINDFIRST].iat!=0||apis[API_OPENFILEDIALOG].iat!=0||apis[API_CREATEFILE].iat!=0||apis[API_DRAGACCEPT].iat!=0,
-                      apis[API_LCREAT].iat!=0||apis[API_SAVEFILEDIALOG].iat!=0||apis[API_CREATEFILE].iat!=0||apis[API_PRINTCREATE].iat!=0,apis[API_GETPROFILE].iat!=0);
+                      apis[API_LCREAT].iat!=0||apis[API_SAVEFILEDIALOG].iat!=0||apis[API_CREATEFILE].iat!=0||apis[API_PRINTCREATE].iat!=0||apis[API_PAGESETUP].iat!=0,apis[API_GETPROFILE].iat!=0);
 #endif
     error = run_pe(&result);
 #if !defined(W32_ELKS_WIDE) || defined(W32_WIDE_GUI)

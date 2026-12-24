@@ -3,6 +3,8 @@
 #include <stdint.h>
 /* Owned DC mapping only; both origins remain zero and no world transform.
  * Signed axis extents are nonzero and at most 32767 in magnitude. */
+#define W32_MM_TEXT 1u
+#define W32_MM_ANISOTROPIC 8u
 struct w32_gdi_map { int16_t wx,wy,vx,vy; unsigned mode; };
 enum w32_map_api_id { W32_MAP_MODE,W32_MAP_WINDOW,W32_MAP_VIEWPORT,W32_MAP_POINTS };
 void w32_map_reset(struct w32_gdi_map *m);

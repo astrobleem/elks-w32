@@ -6,8 +6,8 @@
 #include "text-api.h"
 typedef uint32_t U32;
 typedef uint8_t U8;
-#define MAP_TEXT 1u
-#define MAP_ANISOTROPIC 8u
+#define MAP_TEXT W32_MM_TEXT
+#define MAP_ANISOTROPIC W32_MM_ANISOTROPIC
 #define MAP_LIMIT 32767uL
 static U32 get32(const U8 *p)
 {

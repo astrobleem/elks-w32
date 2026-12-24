@@ -20,6 +20,12 @@ const char *w32_ps_tabs(uint32_t *a,uint32_t *result,unsigned opaque);
 uint32_t w32_ps_caps(uint32_t n);
 int w32_print_ready(void);
 int w32_print_commit(uint8_t *buf,unsigned count);
-int w32_print_owns(uint32_t h);
+struct w32_gdi_map;
+struct w32_gdi_map *w32_print_mapping(uint32_t h);
+/* The default query creates two process-owned movable HGLOBALs.
+ * No native printer handles or callback addresses cross the boundary. */
+uint32_t w32_print_global_copy(const uint8_t *from,unsigned n);
+void w32_print_global_free(uint32_t handle);
+unsigned w32_print_setup(uint32_t address,uint32_t owner,uint32_t *result);
 const char *w32_print_api(unsigned op,uint32_t *a,uint32_t *result);
 #endif
