@@ -1,5 +1,19 @@
 /* Original independent child EDIT fixture imports. */
 .text
+#ifdef WITH_CLIPBOARD
+.globl OpenClipboard
+OpenClipboard:
+    jmp *iat_OpenClipboard
+.globl CloseClipboard
+CloseClipboard:
+    jmp *iat_CloseClipboard
+.globl IsClipboardFormatAvailable
+IsClipboardFormatAvailable:
+    jmp *iat_IsClipboardFormatAvailable
+.globl GetLastError
+GetLastError:
+    jmp *iat_GetLastError
+#endif
 #ifdef WITH_FOREGROUND
 .globl SetForegroundWindow
 SetForegroundWindow:
@@ -166,6 +180,9 @@ GetSubMenu:
     .long ilt_GDI32-0x400000,0,0,dll_GDI32-0x400000,iat_GDI32-0x400000
 .section .idata$4,"aw"
 ilt_KERNEL32:
+#ifdef WITH_CLIPBOARD
+    .long api_GetLastError-0x400000
+#endif
     .long api_ExitProcess-0x400000
     .long api_GetModuleHandleA-0x400000
 #ifdef WITH_POST
@@ -181,6 +198,11 @@ ilt_KERNEL32:
     .long api_lstrcmpA-0x400000
     .long 0
 ilt_USER32:
+#ifdef WITH_CLIPBOARD
+    .long api_OpenClipboard-0x400000
+    .long api_CloseClipboard-0x400000
+    .long api_IsClipboardFormatAvailable-0x400000
+#endif
 #ifdef WITH_FOREGROUND
     .long api_SetForegroundWindow-0x400000
 #endif
@@ -243,6 +265,9 @@ ilt_GDI32:
     .long 0
 .section .idata$5,"aw"
 iat_KERNEL32:
+#ifdef WITH_CLIPBOARD
+iat_GetLastError: .long api_GetLastError-0x400000
+#endif
 iat_ExitProcess: .long api_ExitProcess-0x400000
 iat_GetModuleHandleA: .long api_GetModuleHandleA-0x400000
 #ifdef WITH_POST
@@ -258,6 +283,11 @@ iat_SetLastError: .long api_SetLastError-0x400000
 iat_lstrcmpA: .long api_lstrcmpA-0x400000
     .long 0
 iat_USER32:
+#ifdef WITH_CLIPBOARD
+iat_OpenClipboard: .long api_OpenClipboard-0x400000
+iat_CloseClipboard: .long api_CloseClipboard-0x400000
+iat_IsClipboardFormatAvailable: .long api_IsClipboardFormatAvailable-0x400000
+#endif
 #ifdef WITH_FOREGROUND
 iat_SetForegroundWindow: .long api_SetForegroundWindow-0x400000
 #endif
@@ -319,6 +349,16 @@ iat_PatBlt: .long api_PatBlt-0x400000
 iat_DeleteObject: .long api_DeleteObject-0x400000
     .long 0
 .section .idata$6,"aw"
+#ifdef WITH_CLIPBOARD
+api_GetLastError: .word 0
+    .asciz "GetLastError"
+api_OpenClipboard: .word 0
+    .asciz "OpenClipboard"
+api_CloseClipboard: .word 0
+    .asciz "CloseClipboard"
+api_IsClipboardFormatAvailable: .word 0
+    .asciz "IsClipboardFormatAvailable"
+#endif
 #ifdef WITH_FOREGROUND
 api_SetForegroundWindow: .word 0
     .asciz "SetForegroundWindow"

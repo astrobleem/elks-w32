@@ -5,6 +5,7 @@
 #include <string.h>
 typedef uint32_t U32;
 #include "wide-edit.h"
+#include "wide-clipboard.h"
 int main(void)
 {
     unsigned i;char full[256];
@@ -41,6 +42,25 @@ int main(void)
     assert(edit_set_selection(0,2)&&edit_char('z')==1&&!strcmp(edit.text,"z")&&edit.anchor==1&&edit.caret==1);
     assert(edit_replace(full)&&edit_set_selection(1,3)&&edit_splice("abc",3)==-1&&edit.len==255&&edit.anchor==1&&edit.caret==3&&!edit.modified);
     assert(edit_splice("ab",2)==1&&edit.len==255&&edit.anchor==3&&edit.caret==3&&edit.modified);
-    puts("Owned EDIT line indices, CRLF, bounded selection/replacement, capacity, and modified state passed");
+    assert(edit_replace("Alpha\r\nBeta")&&!clipboard_available(1)&&!edit_clipboard(CLIP_PASTE));
+    assert(!clipboard_available(13)&&!clipboard_close()&&clipboard_open()&&!clipboard_open()&&clipboard_close());
+    assert(edit_set_selection(9,1)&&!edit_clipboard(CLIP_COPY)&&clipboard_available(1)&&
+           !strcmp(clipboard.text,"lpha\r\nBe")&&clipboard.len==8&&
+           !edit.modified&&edit.anchor==9&&edit.caret==1);
+    assert(clipboard_open()&&clipboard_available(1)&&!edit_clipboard(CLIP_CUT)&&
+           !edit_clipboard(CLIP_COPY)&&!edit_clipboard(CLIP_PASTE)&&
+           !strcmp(edit.text,"Alpha\r\nBeta")&&!edit.modified&&clipboard_close());
+    assert(edit_clipboard(CLIP_CUT)==1&&!strcmp(edit.text,"Ata")&&edit.caret==1&&edit.modified);
+    assert(!edit_clipboard(CLIP_COPY)&&!edit_clipboard(CLIP_CUT)&&clipboard.len==8);
+    assert(edit_clipboard(CLIP_PASTE)==1&&!strcmp(edit.text,"Alpha\r\nBeta")&&edit.caret==9);
+    assert(edit_set_selection(7,11)&&clipboard_open()&&edit_clipboard(CLIP_CLEAR)==1&&
+           !strcmp(edit.text,"Alpha\r\n")&&clipboard.len==8&&clipboard_close());
+    assert(edit_clipboard(CLIP_PASTE)==1&&!strcmp(edit.text,"Alpha\r\nlpha\r\nBe")&&edit.caret==15);
+    assert(edit_replace(full)&&edit_set_selection(1,3));
+    assert(edit_clipboard(CLIP_PASTE)==-1&&edit.len==255&&edit.anchor==1&&edit.caret==3&&
+           !edit.modified&&clipboard.len==8&&!strcmp(clipboard.text,"lpha\r\nBe"));
+    assert(edit_set_selection(0,255)&&edit_clipboard(CLIP_COPY)==0&&clipboard.len==255&&clipboard.text[255]==0);
+    assert(edit_replace("")&&edit_clipboard(CLIP_PASTE)==1&&edit.len==255&&!strcmp(edit.text,full));
+    puts("Owned EDIT line indices, CRLF, bounded selection/replacement, capacity, modified state, and process-only clipboard passed");
     return 0;
 }

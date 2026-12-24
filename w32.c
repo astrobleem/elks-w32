@@ -77,7 +77,7 @@ enum { API_EXIT, API_MESSAGE, API_MODULE, API_REGISTER, API_CREATE,
        API_DLGSETTEXT, API_DLGGETTEXT, API_DLGSENDMESSAGE,
        API_OLDTEXTSIZE, API_TEXTCHARSET,
        API_POSTMESSAGE, API_PEEKMESSAGE,
-       API_SCREENTOCLIENT, API_CHILDFROMPOINT, API_LASTPOPUP, API_MOVEWINDOW, API_ENABLEWINDOW, API_TABTEXT, API_GETWINDOWLONG, API_SETWINDOWLONG, API_SETLASTERROR, API_LOCALTIME, API_LOPEN, API_LREAD, API_LCLOSE, API_LLSEEK, API_LCREAT, API_LWRITE, API_FINDFIRST, API_FINDCLOSE, API_FOREGROUND, API_LOADICON, API_CREATEFONT,
+       API_SCREENTOCLIENT, API_CHILDFROMPOINT, API_LASTPOPUP, API_MOVEWINDOW, API_ENABLEWINDOW, API_TABTEXT, API_GETWINDOWLONG, API_SETWINDOWLONG, API_SETLASTERROR, API_LOCALTIME, API_LOPEN, API_LREAD, API_LCLOSE, API_LLSEEK, API_LCREAT, API_LWRITE, API_FINDFIRST, API_FINDCLOSE, API_FOREGROUND, API_LOADICON, API_CREATEFONT, API_OPENCLIP, API_CLOSECLIP, API_CLIPFORMAT,
 #endif
        API_CHARNEXT, API_CHARPREV, API_STRCPYN, API_STRCMPI, API_STRCAT,
        API_FILETITLE, API_DATEFORMAT, API_TIMEFORMAT, API_LOCALEINFO,
@@ -196,7 +196,10 @@ static struct api { const char *dll; const char *name; unsigned argc; U32 iat; }
     {"KERNEL32.DLL","FindClose",1,0},
     {"USER32.DLL","SetForegroundWindow",1,0},
     {"USER32.DLL","LoadIconA",2,0},
-    {"GDI32.DLL","CreateFontA",14,0}
+    {"GDI32.DLL","CreateFontA",14,0},
+    {"USER32.DLL","OpenClipboard",1,0},
+    {"USER32.DLL","CloseClipboard",0,0},
+    {"USER32.DLL","IsClipboardFormatAvailable",1,0}
 #endif
     ,{"USER32.DLL","CharNextA",1,0},
     {"USER32.DLL","CharPrevA",2,0},
@@ -995,6 +998,7 @@ static unsigned initial_invalid, paint_erase, next_paint_erase, pending_char, la
 #ifdef W32_WIDE_GUI
 static unsigned last_mods,pending_char_message,last_hwnd,pending_char_hwnd,pending_char_mods;
 #include "wide-edit.h"
+#include "wide-clipboard.h"
 #include "wide-post.h"
 static struct post_queue posts;
 static unsigned posted_before_char;
@@ -1483,6 +1487,20 @@ static const char *win_api(struct cpu *c, unsigned api, U32 *a)
         /* A programmatic WM_SETTEXT on multiline EDIT does not send
            EN_CHANGE. The real display is updated synchronously. */
         w32_edit_redraw();c->r[0]=1;return 0;
+    case API_OPENCLIP:
+        c->r[0]=0;
+        if(a[0]&&(!window_live||destroying||(a[0]!=HWND_ONE&&(a[0]!=EDIT_HWND||!edit_live)))){
+            local_last_error=1400;return 0;
+        }
+        c->r[0]=clipboard_open()!=0;
+        if(!c->r[0])local_last_error=5u;
+        return 0;
+    case API_CLOSECLIP:
+        c->r[0]=clipboard_close()!=0;
+        if(!c->r[0])local_last_error=1418u;
+        return 0;
+    case API_CLIPFORMAT:
+        c->r[0]=clipboard_available(a[0])!=0;return 0;
     case API_SENDMESSAGE:
         /* Only an interpreter-owned EDIT control and a bounded, synchronous
            message set. Never forward a guest HWND or message to a host OS. */
@@ -1522,6 +1540,16 @@ static const char *win_api(struct cpu *c, unsigned api, U32 *a)
             n=(unsigned)strlen((char *)wire);
             if(!edit_valid_text((char *)wire,n))return "unsupported EDIT replacement text";
             pen=edit_splice((char *)wire,n);
+            if(!pen)return 0;
+            n=pen>0?EN_UPDATE:EN_MAXTEXT;
+            return start_callback(c,pen>0?CB_EDIT_UPDATE:CB_EDIT_LIMIT,
+                WM_COMMAND,((U32)n<<16)|edit.id,EDIT_HWND)?0:"cannot notify edit owner";
+        case CLIP_CUT:
+        case CLIP_COPY:
+        case CLIP_PASTE:
+        case CLIP_CLEAR:
+            if(a[2]||a[3])return "unsupported EDIT clipboard message parameters";
+            pen=edit_clipboard((unsigned)a[1]);
             if(!pen)return 0;
             n=pen>0?EN_UPDATE:EN_MAXTEXT;
             return start_callback(c,pen>0?CB_EDIT_UPDATE:CB_EDIT_LIMIT,
