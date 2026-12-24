@@ -307,6 +307,33 @@ unsigned w32_window_focus(void)
     if(edit_window&&focused==edit_window)return EDIT_HWND;
     return focused==win?1u:0;
 }
+/* Use actual Nano-X parent-relative geometry, not the caller's requested
+   x/y alone. The runtime's own frame/menu and EDIT border define client
+   origins. No unrelated drawable IDs are accepted or enumerated. */
+int w32_window_geometry(unsigned wanted,struct w32_geometry *g)
+{
+    GR_WINDOW_INFO parent,child;
+    if(!win||!g||(wanted!=1u&&(wanted!=EDIT_HWND||!edit_window)))return 0;
+    GrFlush();GrGetWindowInfo(win,&parent);
+    if(parent.wid!=win||parent.parent!=GR_ROOT_WINDOW_ID||parent.bordersize||
+       parent.x<0||parent.y<0||parent.width!=ww||parent.height!=wh||
+       parent.x>screen_width-ww||parent.y>screen_height-wh)return 0;
+    g->outer_x=(unsigned)parent.x;g->outer_y=(unsigned)parent.y;
+    g->outer_width=(unsigned)ww;g->outer_height=(unsigned)wh;
+    g->x=g->outer_x+2u;g->y=g->outer_y+(unsigned)CLIENT_TOP;
+    g->width=(unsigned)(ww-4);g->height=(unsigned)(wh-2-CLIENT_TOP);
+    if(wanted==1u)return 1;
+    GrGetWindowInfo(edit_window,&child);
+    if(child.wid!=edit_window||child.parent!=win||child.bordersize||
+       !active_edit||child.width!=(int)active_edit->width||child.height!=(int)active_edit->height||
+       child.x<2||child.y<CLIENT_TOP||child.width<2||child.height<2||
+       child.x>ww-2-child.width||child.y>wh-2-child.height)return 0;
+    g->outer_x+=(unsigned)child.x;g->outer_y+=(unsigned)child.y;
+    g->outer_width=(unsigned)child.width;g->outer_height=(unsigned)child.height;
+    g->x=g->outer_x+1u;g->y=g->outer_y+1u;
+    g->width=g->outer_width-2u;g->height=g->outer_height-2u;
+    return 1;
+}
 static void edit_click(int x,int y)
 {
     unsigned row=edit_viewy,col=edit_viewx,start=0,end;

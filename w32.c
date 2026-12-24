@@ -75,6 +75,7 @@ enum { API_EXIT, API_MESSAGE, API_MODULE, API_REGISTER, API_CREATE,
        API_DLGSETTEXT, API_DLGGETTEXT, API_DLGSENDMESSAGE,
        API_OLDTEXTSIZE, API_TEXTCHARSET,
        API_POSTMESSAGE, API_PEEKMESSAGE,
+       API_SCREENTOCLIENT, API_CHILDFROMPOINT, API_LASTPOPUP,
 #endif
        API_CHARNEXT, API_CHARPREV, API_STRCPYN, API_STRCMPI, API_STRCAT,
        API_FILETITLE, API_DATEFORMAT, API_TIMEFORMAT,
@@ -172,7 +173,10 @@ static struct api { const char *dll; const char *name; unsigned argc; U32 iat; }
     {"GDI32.DLL","GetTextExtentPointA",4,0},
     {"GDI32.DLL","GetTextCharset",1,0},
     {"USER32.DLL","PostMessageA",4,0},
-    {"USER32.DLL","PeekMessageA",5,0}
+    {"USER32.DLL","PeekMessageA",5,0},
+    {"USER32.DLL","ScreenToClient",2,0},
+    {"USER32.DLL","ChildWindowFromPoint",3,0},
+    {"USER32.DLL","GetLastActivePopup",1,0}
 #endif
     ,{"USER32.DLL","CharNextA",1,0},
     {"USER32.DLL","CharPrevA",2,0},
@@ -1379,6 +1383,7 @@ static const char *win_api(struct cpu *c, unsigned api, U32 *a)
 #ifdef W32_WIDE_GUI
     unsigned mods=0,target=HWND_ONE,posted=0,peek=0;
     struct post_item item;
+    struct w32_geometry g,child_geometry;
     struct accel_table *accel;
     struct w32_menu_item *mi;
 #endif
@@ -1949,6 +1954,41 @@ static const char *win_api(struct cpu *c, unsigned api, U32 *a)
         w32_window_flush();
 #endif
         common_live=0;c->r[0]=1;return 0;
+#ifdef W32_WIDE_GUI
+    case API_LASTPOPUP:
+        /* This Win32 subset owns no top-level popups. Its transient Nano-X
+           menu surface is chrome, not a guest HWND. */
+        c->r[0]=window_live&&!destroying&&(a[0]==HWND_ONE||(edit_live&&a[0]==EDIT_HWND))?a[0]:0;
+        return 0;
+    case API_SCREENTOCLIENT:
+    case API_CHILDFROMPOINT:
+        c->r[0]=0;
+        if(!window_live||destroying||(a[0]!=HWND_ONE&&(a[0]!=EDIT_HWND||!edit_live))||
+           !w32_window_geometry((unsigned)a[0],&g))return 0;
+        if(api==API_SCREENTOCLIENT){
+            p=GUI_IN(a[1],8);if(!p)return "invalid ScreenToClient POINT";
+            l=r32(p);t=r32(p+4);
+            /* Both origins are nonnegative, but a negative LONG close to
+               INT32_MIN cannot be translated without signed overflow. */
+            if((l>=0x80000000uL&&l<0x80000000uL+g.x)||
+               (t>=0x80000000uL&&t<0x80000000uL+g.y))return 0;
+            p=GUI_OUT(a[1],8);if(!p)return "invalid ScreenToClient POINT output";
+            w32(p,l-g.x);w32(p+4,t-g.y);GUI_COMMIT(a[1],8);
+            c->r[0]=1;return 0;
+        }
+        /* POINT is by value, in parent-client coordinates, including the
+           child outer border. A negative LONG is outside either rectangle. */
+        if(a[1]>=g.width||a[2]>=g.height)return 0;
+        c->r[0]=a[0];
+        if(a[0]==HWND_ONE&&edit_live){
+            if(!w32_window_geometry(EDIT_HWND,&child_geometry)||
+               child_geometry.outer_x<g.x||child_geometry.outer_y<g.y){c->r[0]=0;return 0;}
+            l=child_geometry.outer_x-g.x;t=child_geometry.outer_y-g.y;
+            if(a[1]>=l&&a[1]-l<child_geometry.outer_width&&
+               a[2]>=t&&a[2]-t<child_geometry.outer_height)c->r[0]=EDIT_HWND;
+        }
+        return 0;
+#endif
     case API_CLIENTRECT:
         c->r[0]=0;
 #ifdef W32_WIDE_GUI

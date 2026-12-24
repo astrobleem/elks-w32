@@ -7,6 +7,11 @@ int w32_window_show(void);
 int w32_window_minimize(void);
 #if defined(W32_ELKS_WIDE) && defined(W32_NANOX)
 int w32_window_cursor_kind(unsigned kind);
+struct w32_geometry {
+    unsigned x,y,width,height,outer_x,outer_y,outer_width,outer_height;
+};
+/* Query the Nano-X properties of the caller's own window/control only. */
+int w32_window_geometry(unsigned wanted,struct w32_geometry *g);
 #else
 int w32_window_cursor(int hide);
 #endif

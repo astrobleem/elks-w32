@@ -45,6 +45,17 @@ GetDlgItemTextA:
 SendDlgItemMessageA:
     jmp *iat_SendDlgItemMessageA
 #endif
+#ifdef WITH_COORD
+.globl ScreenToClient
+ScreenToClient:
+    jmp *iat_ScreenToClient
+.globl ChildWindowFromPoint
+ChildWindowFromPoint:
+    jmp *iat_ChildWindowFromPoint
+.globl GetLastActivePopup
+GetLastActivePopup:
+    jmp *iat_GetLastActivePopup
+#endif
 .globl GetWindowTextA
 GetWindowTextA:
     jmp *iat_GetWindowTextA
@@ -145,6 +156,11 @@ ilt_USER32:
     .long api_SetTimer-0x400000
     .long api_KillTimer-0x400000
 #endif
+#ifdef WITH_COORD
+    .long api_ScreenToClient-0x400000
+    .long api_ChildWindowFromPoint-0x400000
+    .long api_GetLastActivePopup-0x400000
+#endif
     .long api_GetMenu-0x400000
     .long api_GetSubMenu-0x400000
     .long api_RegisterClassA-0x400000
@@ -196,6 +212,11 @@ iat_PostMessageA: .long api_PostMessageA-0x400000
 iat_PeekMessageA: .long api_PeekMessageA-0x400000
 iat_SetTimer: .long api_SetTimer-0x400000
 iat_KillTimer: .long api_KillTimer-0x400000
+#endif
+#ifdef WITH_COORD
+iat_ScreenToClient: .long api_ScreenToClient-0x400000
+iat_ChildWindowFromPoint: .long api_ChildWindowFromPoint-0x400000
+iat_GetLastActivePopup: .long api_GetLastActivePopup-0x400000
 #endif
 iat_GetMenu: .long api_GetMenu-0x400000
 iat_GetSubMenu: .long api_GetSubMenu-0x400000
@@ -249,6 +270,14 @@ api_SetTimer: .word 0
     .asciz "SetTimer"
 api_KillTimer: .word 0
     .asciz "KillTimer"
+#endif
+#ifdef WITH_COORD
+api_ScreenToClient: .word 0
+    .asciz "ScreenToClient"
+api_ChildWindowFromPoint: .word 0
+    .asciz "ChildWindowFromPoint"
+api_GetLastActivePopup: .word 0
+    .asciz "GetLastActivePopup"
 #endif
 api_ExitProcess: .word 0
     .asciz "ExitProcess"
