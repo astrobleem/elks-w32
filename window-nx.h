@@ -26,7 +26,9 @@ struct w32_geometry {
 int w32_window_geometry(unsigned wanted,struct w32_geometry *g);
 /* 1 changed, 2 unchanged, 0 refused/restored, -1 unverified rollback. */
 int w32_window_default_geometry(uint32_t *g);
-int w32_window_resize(unsigned x,unsigned y,unsigned w,unsigned h);
+/* mode0 fixed-origin size, mode1 maximize, mode2 restore. Actual client dimensions committed only on verified change. */
+int w32_window_size(unsigned mode,const uint32_t *rect,unsigned *cw,unsigned *ch);
+int w32_window_zoomed(void);
 #else
 int w32_window_cursor(int hide);
 #endif

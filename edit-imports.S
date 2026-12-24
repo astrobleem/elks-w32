@@ -99,6 +99,14 @@ GetLastActivePopup:
 MoveWindow:
     jmp *iat_MoveWindow
 #endif
+#ifdef WITH_ZOOM
+.globl IsIconic
+IsIconic:
+    jmp *iat_IsIconic
+.globl IsZoomed
+IsZoomed:
+    jmp *iat_IsZoomed
+#endif
 #ifdef WITH_ENABLE
 .globl GetLastError
 GetLastError:
@@ -236,6 +244,10 @@ ilt_USER32:
 #ifdef WITH_MOVE
     .long api_MoveWindow-0x400000
 #endif
+#ifdef WITH_ZOOM
+    .long api_IsIconic-0x400000
+    .long api_IsZoomed-0x400000
+#endif
 #ifdef WITH_ENABLE
     .long api_EnableWindow-0x400000
 #endif
@@ -323,6 +335,10 @@ iat_GetLastActivePopup: .long api_GetLastActivePopup-0x400000
 #endif
 #ifdef WITH_MOVE
 iat_MoveWindow: .long api_MoveWindow-0x400000
+#endif
+#ifdef WITH_ZOOM
+iat_IsIconic: .long api_IsIconic-0x400000
+iat_IsZoomed: .long api_IsZoomed-0x400000
 #endif
 #ifdef WITH_ENABLE
 iat_EnableWindow: .long api_EnableWindow-0x400000
@@ -413,6 +429,12 @@ api_GetLastActivePopup: .word 0
 #ifdef WITH_MOVE
 api_MoveWindow: .word 0
     .asciz "MoveWindow"
+#endif
+#ifdef WITH_ZOOM
+api_IsIconic: .word 0
+    .asciz "IsIconic"
+api_IsZoomed: .word 0
+    .asciz "IsZoomed"
 #endif
 #ifdef WITH_ENABLE
 api_EnableWindow: .word 0

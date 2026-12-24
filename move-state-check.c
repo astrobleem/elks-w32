@@ -47,6 +47,26 @@ int main(void)
         q.w=-1;assert(!owner_size_fits(&base,&q,640,480));
         puts("70,400 bounded same-origin owner size cases and invalid origins passed");
     }
+    {
+        const struct edit_move_rect saved={88,74,280,220},full={0,0,640,480};
+        const struct edit_move_rect misplaced={600,70,280,220};
+        struct edit_move_rect q;
+        assert(owner_zoom_rect(1,0,&saved,640,480,&q)==1&&edit_rect_equal(&q,&full));
+        assert(owner_zoom_rect(1,1,&saved,640,480,&q)==2&&edit_rect_equal(&q,&full));
+        assert(owner_zoom_rect(2,1,&saved,640,480,&q)==1&&edit_rect_equal(&q,&saved));
+        assert(!owner_zoom_rect(2,0,&saved,640,480,&q));
+        assert(!owner_zoom_rect(1,0,&saved,127,480,&q));
+        assert(!owner_zoom_rect(1,0,&saved,1280,480,&q));
+        assert(!owner_zoom_rect(1,0,&saved,640,769,&q));
+        assert(owner_zoom_rect(1,0,&saved,1024,768,&q)==1&&q.w==1024&&q.h==768);
+        assert(!owner_zoom_rect(2,1,&misplaced,640,480,&q));
+        assert(!owner_zoom_rect(3,0,&saved,640,480,&q));
+        screen=saved;calls=queries=0;mode=1;
+        assert(edit_move_transaction(&saved,&full,apply,query)==0&&edit_rect_equal(&screen,&saved));
+        screen=full;calls=queries=0;mode=1;
+        assert(edit_move_transaction(&full,&saved,apply,query)==0&&edit_rect_equal(&screen,&full));
+        puts("Exact full-screen targets, saved restore, state refusals and both partial rollbacks passed");
+    }
     puts("Owned rectangle transaction exact success, partial rollback, query rollback, and failed rollback passed");
     return 0;
 }

@@ -79,7 +79,7 @@ enum { API_EXIT, API_MESSAGE, API_MODULE, API_REGISTER, API_CREATE,
        API_DLGSETTEXT, API_DLGGETTEXT, API_DLGSENDMESSAGE,
        API_OLDTEXTSIZE, API_TEXTCHARSET,
        API_POSTMESSAGE, API_PEEKMESSAGE,
-       API_SCREENTOCLIENT, API_CHILDFROMPOINT, API_LASTPOPUP, API_MOVEWINDOW, API_ENABLEWINDOW, API_TABTEXT, API_GETWINDOWLONG, API_SETWINDOWLONG, API_SETLASTERROR, API_LOCALTIME, API_LOPEN, API_LREAD, API_LCLOSE, API_LLSEEK, API_LCREAT, API_LWRITE, API_FINDFIRST, API_FINDCLOSE, API_FOREGROUND, API_LOADICON, API_CREATEFONT, API_OPENCLIP, API_CLOSECLIP, API_CLIPFORMAT, API_REGMSG, API_GETSYSMENU, API_GETPROFILE, API_CREATEDIALOG, API_ISDIALOG, API_FINDTEXT, API_COMMDLGERROR, API_OPENFILEDIALOG, API_SAVEFILEDIALOG, API_SHELLABOUT, API_DIALOGBOX, API_ENDDIALOG, API_GETDLGITEM, API_CREATEFILE, API_SETMAPMODE, API_SETWINDOWEXT, API_SETVIEWPORTEXT, API_LPTODP, API_GETCURSORPOS, API_MESSAGEBEEP, API_DRAGACCEPT, API_DRAGQUERY, API_DRAGFINISH, API_PRINTCREATE, API_PRINTSTART, API_PRINTPAGE, API_PRINTPAGEEND, API_PRINTEND, API_PRINTABORT, API_PAGESETUP, API_SETABORTPROC, API_DELETEFILE,
+       API_SCREENTOCLIENT, API_CHILDFROMPOINT, API_LASTPOPUP, API_MOVEWINDOW, API_ENABLEWINDOW, API_TABTEXT, API_GETWINDOWLONG, API_SETWINDOWLONG, API_SETLASTERROR, API_LOCALTIME, API_LOPEN, API_LREAD, API_LCLOSE, API_LLSEEK, API_LCREAT, API_LWRITE, API_FINDFIRST, API_FINDCLOSE, API_FOREGROUND, API_LOADICON, API_CREATEFONT, API_OPENCLIP, API_CLOSECLIP, API_CLIPFORMAT, API_REGMSG, API_GETSYSMENU, API_GETPROFILE, API_CREATEDIALOG, API_ISDIALOG, API_FINDTEXT, API_COMMDLGERROR, API_OPENFILEDIALOG, API_SAVEFILEDIALOG, API_SHELLABOUT, API_DIALOGBOX, API_ENDDIALOG, API_GETDLGITEM, API_CREATEFILE, API_SETMAPMODE, API_SETWINDOWEXT, API_SETVIEWPORTEXT, API_LPTODP, API_GETCURSORPOS, API_MESSAGEBEEP, API_DRAGACCEPT, API_DRAGQUERY, API_DRAGFINISH, API_PRINTCREATE, API_PRINTSTART, API_PRINTPAGE, API_PRINTPAGEEND, API_PRINTEND, API_PRINTABORT, API_PAGESETUP, API_SETABORTPROC, API_DELETEFILE, API_ISZOOMED,
 #endif
        API_CHARNEXT, API_CHARPREV, API_STRCPYN, API_STRCMPI, API_STRCAT,
        API_FILETITLE, API_DATEFORMAT, API_TIMEFORMAT, API_LOCALEINFO,
@@ -235,7 +235,8 @@ static struct api { const char *dll; const char *name; unsigned argc; U32 iat; }
     {"GDI32.DLL","AbortDoc",1,0},
     {"COMDLG32.DLL","PageSetupDlgA",1,0},
     {"GDI32.DLL","SetAbortProc",2,0},
-    {"KERNEL32.DLL","DeleteFileA",1,0}
+    {"KERNEL32.DLL","DeleteFileA",1,0},
+    {"USER32.DLL","IsZoomed",1,0}
 #endif
     ,{"USER32.DLL","CharNextA",1,0},
     {"USER32.DLL","CharPrevA",2,0},
@@ -1258,6 +1259,18 @@ static const char *main_enable_change(struct cpu *c,unsigned enabled)
     if(!start_callback(c,CB_MAIN_ENABLE,WM_ENABLE,enabled,0))return "cannot notify owned window enable";
     c->frames[c->depth-1u].value=enabled;return 0;
 }
+static const char *main_size_change(struct cpu *c,unsigned mode,const U32 *rect)
+{
+    int k;
+    c->r[0]=0;
+    if(!visible||iconic||painting||common_live||modal_active||dispatchable||
+       main_enable_busy||main_resize_busy||c->depth==MAX_CALLBACKS)return 0;
+    k=w32_window_size(mode,rect,&winw,&winh);
+    if(k<0)return "Nano-X owner resize rollback or focus could not be verified";
+    if(k!=1){c->r[0]=k==2;return 0;}
+    main_resize_busy=paint_pending=paint_erase=initial_invalid=1;
+    return start_callback(c,CB_MAIN_RESIZE,WM_SIZE,mode==1u?2u:0u,((U32)winh<<16)|winw)?0:"cannot notify resized owner";
+}
 /* ABORTPROC is a two-argument guest stdcall procedure. The only resume
  * target is our existing interpreted sentinel; the printer is suspended
  * until the decision returns, and no native function pointer is called. */
@@ -2161,8 +2174,8 @@ dialog_edit_message:
         return start_callback(c,CB_NCCREATE,WM_NCCREATE,0,CREATE_BASE) ? 0 :
             "cannot call WM_NCCREATE";
     case API_SHOW:
-        /* Single-owner runtime: SW_SHOW, SW_MINIMIZE,
-           SW_RESTORE. No taskbar or interactive minimize button yet. */
+        /* Single-owner visibility; bounded visible max/restore in wide GUI.
+           No interactive minimize/maximize buttons or taskbar. */
         c->r[0]=0;
 #ifdef W32_WIDE_GUI
         if(modal_active)return 0;
@@ -2171,6 +2184,15 @@ dialog_edit_message:
             c->r[0]=w32_dialog_visible();
             if(!(a[1]?w32_dialog_show():w32_dialog_hide()))return "Nano-X owned dialog visibility failed";
             return 0;
+        }
+#endif
+#ifdef W32_WIDE_GUI
+        if(owned_main){
+            if(a[1]==3u)return main_size_change(c,1u,0);
+            if(w32_window_zoomed()){
+                if(a[1]==9u)return main_size_change(c,2u,0);
+                if(a[1]==6u)return 0;
+            }
         }
 #endif
         if(!owned_main||painting||common_live||
@@ -2204,6 +2226,11 @@ dialog_edit_message:
     case API_ISICONIC:
         c->r[0]=window_live&&is_main&&iconic;
         return 0;
+#ifdef W32_WIDE_GUI
+    case API_ISZOOMED:
+        c->r[0]=live_main&&is_main&&w32_window_zoomed();
+        return 0;
+#endif
     case API_SETCURSOR:
         /* NULL or the runtime default handle, only our own window. */
 #ifdef W32_WIDE_GUI
@@ -2496,18 +2523,7 @@ dialog_edit_message:
         c->r[0]=0;
         /* Same-origin visible owned main resize: real Nano-X geometry,
            synchronous guest WM_SIZE and redraw. No interactive thickframe. */
-        if(owned_main){
-            if(!owned_shown||painting||common_live||modal_active||dispatchable||
-               main_enable_busy||main_resize_busy||!a[5]||c->depth==MAX_CALLBACKS||
-               a[1]>1024u||a[2]>1024u||a[3]>1024u||a[4]>768u)return 0;
-            pen=w32_window_resize((unsigned)a[1],(unsigned)a[2],(unsigned)a[3],(unsigned)a[4]);
-            if(pen<0)return "Nano-X owner resize rollback or focus could not be verified";
-            if(pen!=1){c->r[0]=pen==2;return 0;}
-            winw=(unsigned)a[3]-4u;winh=(unsigned)a[4]-24u;
-            if(class_menu.count)winh-=MENU_HEIGHT;
-            main_resize_busy=paint_pending=paint_erase=initial_invalid=1;
-            return start_callback(c,CB_MAIN_RESIZE,WM_SIZE,0,((U32)winh<<16)|winw)?0:"cannot notify resized owner";
-        }
+        if(owned_main)return a[5]?main_size_change(c,0u,a+1):0;
         /* Existing owned EDIT, repaint=TRUE, fully within its client. */
         if(!window_live||!edit_live||destroying||painting||common_live||iconic||
            !is_edit||!a[5]||a[1]>winw||a[2]>winh||

@@ -24,7 +24,8 @@ static struct w32_menu *active_menu;
 static struct w32_edit *active_edit;
 static GR_WINDOW_ID edit_window;
 static unsigned edit_cols,edit_rows,edit_cellw,edit_cellh,edit_viewx,edit_viewy;
-static unsigned focus_before_popup,close_disabled,main_disabled,disabled_focus;
+static unsigned focus_before_popup,close_disabled,main_disabled,disabled_focus,owner_zoomed;
+static struct edit_move_rect owner_restore;
 #define OWNER_INPUT (GR_EVENT_MASK_KEY_DOWN|GR_EVENT_MASK_KEY_UP|GR_EVENT_MASK_BUTTON_UP|GR_EVENT_MASK_CLOSE_REQ)
 #define EDIT_INPUT (GR_EVENT_MASK_BUTTON_DOWN|GR_EVENT_MASK_BUTTON_UP|GR_EVENT_MASK_KEY_DOWN|GR_EVENT_MASK_KEY_UP)
 #define EDIT_PAINT (GR_EVENT_MASK_EXPOSURE|GR_EVENT_MASK_FOCUS_IN|GR_EVENT_MASK_FOCUS_OUT)
@@ -230,7 +231,7 @@ int w32_display_open(void)
     text_opaque=0;text_bg_valid=0;active_font=0;fixed_font=0;held_valid=0;transparent_cursor=0;
 #if defined(W32_ELKS_WIDE) && defined(W32_NANOX)
     ibeam_cursor=wait_cursor=0;popup_window=0;popup_index=pending_popup=-1;
-    active_menu=0;active_icon=0;client_top=22;active_edit=0;edit_window=0;focus_before_popup=0;close_disabled=0;
+    active_menu=0;active_icon=0;client_top=22;active_edit=0;edit_window=0;focus_before_popup=0;close_disabled=owner_zoomed=0;
 #endif
     palette_valid=pixel_valid=0;
     memset(font_metrics,0,sizeof font_metrics);
@@ -419,14 +420,24 @@ static void owner_resize_apply(const struct edit_move_rect *r)
 {
     GrResizeWindow(win,r->w,r->h);
 }
-/* Programmatically change only the actual single mapped owner. No native
- * interactive frame, movement, arbitrary window IDs, or unrelated focus. */
+/* Move to the top-left before enlarging; shrink before restoring the
+ * nonzero origin. Both requests target only our own window. The same
+ * ordering keeps intermediate rectangles contained during rollback. */
+static void owner_zoom_apply(const struct edit_move_rect *r)
+{
+    if(!r->x&&!r->y)GrMoveWindow(win,0,0);
+    GrResizeWindow(win,r->w,r->h);
+    if(r->x||r->y)GrMoveWindow(win,r->x,r->y);
+}
 int w32_window_default_geometry(uint32_t *g)
 {
     if(!w32_display_open())return -1;
     return default_window_geometry(g,(unsigned)screen_width,(unsigned)screen_height);
 }
-int w32_window_resize(unsigned x,unsigned y,unsigned w,unsigned h)
+int w32_window_zoomed(void){return win&&owner_zoomed;}
+/* Only the actual single mapped owner; ordinary size keeps its origin.
+ * Maximize/restore resolve internal rectangles, not arbitrary positions. */
+int w32_window_size(unsigned mode,const uint32_t *rect,unsigned *cw,unsigned *ch)
 {
     struct edit_move_rect old,next;
     struct w32_geometry child,after;
@@ -434,10 +445,18 @@ int w32_window_resize(unsigned x,unsigned y,unsigned w,unsigned h)
     int result;
     if(!win||main_disabled||popup_window||pending_popup>=0||w32_dialog_handle()||
        w32_drop_title_limit()||!(focus=w32_window_focus())||
-       !owner_resize_query(&old)||old.w!=ww||old.h!=wh)return 0;
-    next.x=(int)x;next.y=(int)y;next.w=(int)w;next.h=(int)h;
-    if(!owner_size_fits(&old,&next,screen_width,screen_height))return 0;
-    if(edit_rect_equal(&old,&next))return 2;
+       !owner_resize_query(&old)||old.w!=ww||old.h!=wh||
+       !owner_rect_fits(&old,screen_width,screen_height))return 0;
+    if(owner_zoomed&&(old.x||old.y||old.w!=screen_width||old.h!=screen_height))return 0;
+    if(mode){
+        result=owner_zoom_rect(mode,owner_zoomed,&owner_restore,screen_width,screen_height,&next);
+        if(result!=1)return result;
+    }else{
+        if(owner_zoomed||rect[0]>1024u||rect[1]>1024u||rect[2]>1024u||rect[3]>768u)return 0;
+        next.x=(int)rect[0];next.y=(int)rect[1];next.w=(int)rect[2];next.h=(int)rect[3];
+        if(!owner_size_fits(&old,&next,screen_width,screen_height))return 0;
+        if(edit_rect_equal(&old,&next))return 2;
+    }
     if(active_menu){
         if(menu_x[active_menu->count]>next.w-2)return 0;
         for(i=0;i<active_menu->count;++i)
@@ -445,14 +464,25 @@ int w32_window_resize(unsigned x,unsigned y,unsigned w,unsigned h)
                (int)active_menu->popup[i].count*MENU_ROW_HEIGHT+2>next.h-2-CLIENT_TOP)return 0;
     }
     if(edit_window&&(!w32_window_geometry(EDIT_HWND,&child)||
-       child.outer_x+child.outer_width>x+w-2u||
-       child.outer_y+child.outer_height>y+h-2u))return 0;
-    result=edit_move_transaction(&old,&next,owner_resize_apply,owner_resize_query);
+       child.outer_x+child.outer_width-(unsigned)old.x>(unsigned)(next.w-2)||
+       child.outer_y+child.outer_height-(unsigned)old.y>(unsigned)(next.h-2)))return 0;
+    result=edit_move_transaction(&old,&next,mode?owner_zoom_apply:owner_resize_apply,owner_resize_query);
     if(result<0)return -1;
-    if(result){ww=next.w;wh=next.h;}
+    if(result){
+        ww=next.w;wh=next.h;
+        if(edit_window){
+            child.outer_x+=(unsigned)(next.x-old.x);child.x+=(unsigned)(next.x-old.x);
+            child.outer_y+=(unsigned)(next.y-old.y);child.y+=(unsigned)(next.y-old.y);
+        }
+    }
     if(edit_window&&(!w32_window_geometry(EDIT_HWND,&after)||
        memcmp(&child,&after,sizeof child)))return -1;
     if(w32_window_focus()!=focus&&!w32_window_set_focus(focus))return -1;
+    if(result){
+        if(mode==1){owner_restore=old;owner_zoomed=1;}
+        else if(mode==2)owner_zoomed=0;
+        *cw=(unsigned)(ww-4);*ch=(unsigned)(wh-2-CLIENT_TOP);
+    }
     w32_edit_redraw();return result;
 }
 static void edit_click(int x,int y)
@@ -1086,7 +1116,7 @@ void w32_window_close(void)
     if(popup_window)GrDestroyWindow(popup_window);
     popup_window=0;popup_index=pending_popup=-1;active_menu=0;active_icon=0;client_top=22;
     if(edit_window)GrDestroyWindow(edit_window);
-    edit_window=0;active_edit=0;focus_before_popup=main_disabled=disabled_focus=0;
+    edit_window=0;active_edit=0;focus_before_popup=main_disabled=disabled_focus=owner_zoomed=0;
 #endif
     if(win)GrDestroyWindow(win);
     if(transparent_cursor)GrDestroyCursor(transparent_cursor);
