@@ -20,6 +20,11 @@ SetForegroundWindow:
     jmp *iat_SetForegroundWindow
 #endif
 #ifdef WITH_POST
+#ifdef WITH_REGMSG
+.globl RegisterWindowMessageA
+RegisterWindowMessageA:
+    jmp *iat_RegisterWindowMessageA
+#endif
 .globl PostMessageA
 PostMessageA:
     jmp *iat_PostMessageA
@@ -215,6 +220,9 @@ ilt_USER32:
     .long api_SendDlgItemMessageA-0x400000
 #endif
 #ifdef WITH_POST
+#ifdef WITH_REGMSG
+    .long api_RegisterWindowMessageA-0x400000
+#endif
     .long api_PostMessageA-0x400000
     .long api_PeekMessageA-0x400000
     .long api_SetTimer-0x400000
@@ -300,6 +308,9 @@ iat_GetDlgItemTextA: .long api_GetDlgItemTextA-0x400000
 iat_SendDlgItemMessageA: .long api_SendDlgItemMessageA-0x400000
 #endif
 #ifdef WITH_POST
+#ifdef WITH_REGMSG
+iat_RegisterWindowMessageA: .long api_RegisterWindowMessageA-0x400000
+#endif
 iat_PostMessageA: .long api_PostMessageA-0x400000
 iat_PeekMessageA: .long api_PeekMessageA-0x400000
 iat_SetTimer: .long api_SetTimer-0x400000
@@ -376,6 +387,10 @@ api_SendDlgItemMessageA: .word 0
     .asciz "SendDlgItemMessageA"
 #endif
 #ifdef WITH_POST
+#ifdef WITH_REGMSG
+api_RegisterWindowMessageA: .word 0
+    .asciz "RegisterWindowMessageA"
+#endif
 api_PostMessageA: .word 0
     .asciz "PostMessageA"
 api_PeekMessageA: .word 0

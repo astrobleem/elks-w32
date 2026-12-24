@@ -77,7 +77,7 @@ enum { API_EXIT, API_MESSAGE, API_MODULE, API_REGISTER, API_CREATE,
        API_DLGSETTEXT, API_DLGGETTEXT, API_DLGSENDMESSAGE,
        API_OLDTEXTSIZE, API_TEXTCHARSET,
        API_POSTMESSAGE, API_PEEKMESSAGE,
-       API_SCREENTOCLIENT, API_CHILDFROMPOINT, API_LASTPOPUP, API_MOVEWINDOW, API_ENABLEWINDOW, API_TABTEXT, API_GETWINDOWLONG, API_SETWINDOWLONG, API_SETLASTERROR, API_LOCALTIME, API_LOPEN, API_LREAD, API_LCLOSE, API_LLSEEK, API_LCREAT, API_LWRITE, API_FINDFIRST, API_FINDCLOSE, API_FOREGROUND, API_LOADICON, API_CREATEFONT, API_OPENCLIP, API_CLOSECLIP, API_CLIPFORMAT,
+       API_SCREENTOCLIENT, API_CHILDFROMPOINT, API_LASTPOPUP, API_MOVEWINDOW, API_ENABLEWINDOW, API_TABTEXT, API_GETWINDOWLONG, API_SETWINDOWLONG, API_SETLASTERROR, API_LOCALTIME, API_LOPEN, API_LREAD, API_LCLOSE, API_LLSEEK, API_LCREAT, API_LWRITE, API_FINDFIRST, API_FINDCLOSE, API_FOREGROUND, API_LOADICON, API_CREATEFONT, API_OPENCLIP, API_CLOSECLIP, API_CLIPFORMAT, API_REGMSG,
 #endif
        API_CHARNEXT, API_CHARPREV, API_STRCPYN, API_STRCMPI, API_STRCAT,
        API_FILETITLE, API_DATEFORMAT, API_TIMEFORMAT, API_LOCALEINFO,
@@ -199,7 +199,8 @@ static struct api { const char *dll; const char *name; unsigned argc; U32 iat; }
     {"GDI32.DLL","CreateFontA",14,0},
     {"USER32.DLL","OpenClipboard",1,0},
     {"USER32.DLL","CloseClipboard",0,0},
-    {"USER32.DLL","IsClipboardFormatAvailable",1,0}
+    {"USER32.DLL","IsClipboardFormatAvailable",1,0},
+    {"USER32.DLL","RegisterWindowMessageA",1,0}
 #endif
     ,{"USER32.DLL","CharNextA",1,0},
     {"USER32.DLL","CharPrevA",2,0},
@@ -1803,6 +1804,10 @@ static const char *win_api(struct cpu *c, unsigned api, U32 *a)
 #endif
         c->r[0]=cursor_value;cursor_value=a[0];return 0;
 #ifdef W32_WIDE_GUI
+    case API_REGMSG:
+        c->r[0]=0;
+        if(!a[0]||!guest_ansi(a[0],(char *)wire,sizeof wire)){local_last_error=87;return 0;}
+        c->r[0]=regmsg_register((const char *)wire,&local_last_error);return 0;
     case API_POSTMESSAGE:
         c->r[0]=0;
         if(!window_live||destroying||a[0]!=HWND_ONE){local_last_error=1400;return 0;}
