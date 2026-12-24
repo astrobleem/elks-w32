@@ -1,5 +1,6 @@
 /* Ordinary Nano-X client for a single simple fixed-size Win32 window. */
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/time.h>
 #include "nano-X.h"
@@ -898,8 +899,9 @@ static void draw_title(void)
 {
     unsigned n=(unsigned)strlen(caption),tw,th,limit=w32_drop_title_limit();
     if(!active_icon){
-        if(limit)while(n&&(!w32_gdi_text_size(0,caption,n,&tw,&th)||tw>limit-10u))--n;
-        paint_text(win,8,5,caption,n,WHITE);return;
+        while(n&&(!w32_gdi_text_size(0,caption,n,&tw,&th)||tw>(limit?limit-10u:(unsigned)(ww-30))))--n;
+        if(n)paint_text(win,8,5,caption,n,WHITE);
+        return;
     }
     w32_icon_paint(win,gc,active_icon,5,3,1,0x00800000UL);
     while(n&&(!w32_gdi_text_size(0,caption,n,&tw,&th)||tw>(limit?limit-28u:(unsigned)(ww-50))))--n;
@@ -917,6 +919,42 @@ static void draw_close_button(void)
     text(ww-16,4,"X",1);
 }
 #if defined(W32_ELKS_WIDE) && defined(W32_NANOX)
+const char *w32_window_caption(void){return win?caption:0;}
+static int server_caption(const char *title)
+{
+    GR_WM_PROPERTIES props;
+    int ok;
+    memset(&props,0,sizeof props);props.flags=GR_WM_FLAGS_TITLE;
+    props.title=(char *)title;
+    GrSetWMProperties(win,&props);GrFlush();
+    /* Read back only this runtime's one known server resource. Never
+       return a server pointer, and release the allocated title copy. */
+    memset(&props,0,sizeof props);GrGetWMProperties(win,&props);
+    /* Nano-X canonically stores an explicitly empty title as NULL. */
+    ok=(props.flags&GR_WM_FLAGS_TITLE)&&
+       (props.title?!strcmp(props.title,title):!title[0]);
+    free(props.title);return ok;
+}
+int w32_window_set_caption(const char *title)
+{
+    GR_WINDOW_INFO info;
+    if(!win||!title||strlen(title)>=sizeof caption)return 0;
+    GrGetWindowInfo(win,&info);
+    if(info.wid!=win||info.parent!=GR_ROOT_WINDOW_ID)return 0;
+    if(info.realized&&!w32_gdi_font(0))return 0;
+    if(!server_caption(title)){
+        if(!server_caption(caption))return -1;
+        return 0;
+    }
+    strcpy(caption,title);
+    if(info.realized){
+        /* Same owned titlebar, icon, drop tile and close chrome as paint.
+           No full client invalidation or changes to EDIT text/focus. */
+        use_background(0);paint_fill(win,2,2,ww-4,19,GR_RGB(0,0,128));
+        draw_title();draw_close_button();GrFlush();
+    }
+    return 1;
+}
 void w32_window_close_enabled(unsigned enabled)
 {
     unsigned disabled=!enabled;

@@ -14,6 +14,8 @@ int w32_window_foreground(void);
 int w32_window_input_enabled(void);
 int w32_window_enable(int enabled);
 int w32_window_return_focus(void);
+const char *w32_window_caption(void);
+int w32_window_set_caption(const char *title);
 int w32_window_cursor_position(int *x,int *y);
 void w32_window_close_enabled(unsigned enabled);
 struct w32_geometry {

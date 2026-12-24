@@ -1169,6 +1169,9 @@ static int is_selected(U32 h)
 #define WM_KEYDOWN 0x100
 #ifdef W32_WIDE_GUI
 #define WM_ENABLE 0x000a
+#define WM_SETTEXT 0x000c
+#define WM_GETTEXT 0x000d
+#define WM_GETTEXTLENGTH 0x000e
 #define WM_CANCELMODE 0x001f
 #define WM_KEYUP 0x101
 #define WM_SYSKEYDOWN 0x104
@@ -1207,7 +1210,7 @@ static void close_window(void)
 }
 enum continuation { CB_DISPATCH, CB_NCCREATE, CB_CREATE, CB_SIZE, CB_SHOWSIZE, CB_UPDATE, CB_DEFAULT_CLOSE, CB_DESTROY, CB_NCDESTROY
 #ifdef W32_WIDE_GUI
-    , CB_ACCEL, CB_EDIT_UPDATE, CB_EDIT_CHANGE, CB_EDIT_LIMIT, CB_DLG_INIT, CB_DLG_ROUTE, CB_DLG_DISPATCH, CB_DLG_DESTROY, CB_DLG_NCDESTROY, CB_DLG_EDIT_UPDATE, CB_FIND_OWNER_CLOSE, CB_MODAL_INIT, CB_MODAL_ROUTE, CB_MODAL_UPDATE, CB_PRINT_END, CB_MAIN_CANCEL, CB_MAIN_ENABLE
+    , CB_ACCEL, CB_EDIT_UPDATE, CB_EDIT_CHANGE, CB_EDIT_LIMIT, CB_DLG_INIT, CB_DLG_ROUTE, CB_DLG_DISPATCH, CB_DLG_DESTROY, CB_DLG_NCDESTROY, CB_DLG_EDIT_UPDATE, CB_FIND_OWNER_CLOSE, CB_MODAL_INIT, CB_MODAL_ROUTE, CB_MODAL_UPDATE, CB_PRINT_END, CB_MAIN_CANCEL, CB_MAIN_ENABLE, CB_MAIN_TEXT
 #endif
 };
 
@@ -1370,6 +1373,12 @@ static const char *finish_callback(struct cpu *c)
         return main_enable_change(c,0);
     case CB_MAIN_ENABLE:
         main_enable_busy=0;c->r[0]=frame.value;break;
+    case CB_MAIN_TEXT:
+        /* Synchronous owned guest procedure return, not a native pointer.
+           SetWindowTextA normalizes its Boolean; direct messages retain the
+           guest LRESULT (including a custom handler's refusal). */
+        if(frame.value)c->r[0]=c->r[0]!=0;
+        break;
     case CB_PRINT_END:
         {
             U32 arg=frame.value;
@@ -1471,6 +1480,21 @@ static const char *tabbed_api(U32 *a,U32 *result)
     dc.fixed=font_kind(d->font);dc.memory=d==&memory_dc;dc.opaque=d->bk_mode==OPAQUE;
     dc.text_color=d->text_color;dc.bk_color=d->bk_color;
     return w32_tab_draw(a,&dc,result);
+}
+#endif
+#ifdef W32_WIDE_GUI
+static int caption_args(U32 msg,U32 wp,U32 lp,char *title)
+{
+    unsigned i;
+    if(msg==WM_SETTEXT){
+        title[0]=0;
+        if(wp||(lp&&!w32_guest_ansi(lp,title,49u)))return 0;
+        for(i=0;title[i];++i)if((unsigned char)title[i]<32u||(unsigned char)title[i]>126u)return 0;
+        return 1;
+    }
+    if(msg==WM_GETTEXT)
+        return wp<=1024uL&&(!wp||wide_guest_writable(lp,(unsigned)wp));
+    return msg==WM_GETTEXTLENGTH&&!wp&&!lp;
 }
 #endif
 static const char *win_api(struct cpu *c, unsigned api, U32 *a)
@@ -1588,6 +1612,20 @@ dialog_edit_message:
 #ifdef W32_WIDE_GUI
     const int owned_edit=edit_live&&is_edit;
     const int owned_shown=shown_main&&is_main;
+#endif
+#ifdef W32_WIDE_GUI
+    if(is_main&&(api==API_SETTEXT||api==API_GETTEXT||
+       (api==API_SENDMESSAGE&&(a[1]==WM_SETTEXT||a[1]==WM_GETTEXT||a[1]==WM_GETTEXTLENGTH)))){
+        U32 message=api==API_SETTEXT?WM_SETTEXT:api==API_GETTEXT?WM_GETTEXT:a[1];
+        U32 wp=api==API_SETTEXT?0:a[2],lp=api==API_SETTEXT||api==API_GETTEXT?a[1]:a[3];
+        c->r[0]=0;
+        if(!owned_main){local_last_error=1400;return 0;}
+        if(modal_active||common_live||(message==WM_SETTEXT&&painting)){local_last_error=50;return 0;}
+        if(api==API_GETTEXT&&!wp)return 0;
+        if(!caption_args(message,wp,lp,title)){local_last_error=87;return 0;}
+        if(!start_callback(c,CB_MAIN_TEXT,message,wp,lp))return "cannot dispatch owned caption message";
+        c->frames[c->depth-1u].value=api==API_SETTEXT;return 0;
+    }
 #endif
     /* A normalized argument cannot be reassigned within a case. These
        are pure ownership checks against the current runtime state. */
@@ -2896,6 +2934,27 @@ dialog_edit_message:
 #endif
         if (!window_live || !is_main) return "invalid DefWindowProcA";
         if (a[1]==WM_NCCREATE) { c->r[0]=1; return 0; }
+#ifdef W32_WIDE_GUI
+        if(a[1]==WM_SETTEXT||a[1]==WM_GETTEXT||a[1]==WM_GETTEXTLENGTH){
+            const char *caption;
+            c->r[0]=0;
+            if(destroying||common_live||(a[1]==WM_SETTEXT&&painting))return 0;
+            if(!caption_args(a[1],a[2],a[3],title)){local_last_error=87;return 0;}
+            if(a[1]==WM_SETTEXT){
+                pen=w32_window_set_caption(title);
+                if(pen<0)return "Nano-X caption rollback could not be verified";
+                if(!pen){local_last_error=31;return 0;}
+                c->r[0]=1;return 0;
+            }
+            caption=w32_window_caption();if(!caption)return 0;
+            n=(unsigned)strlen(caption);
+            if(a[1]==WM_GETTEXTLENGTH){c->r[0]=n;return 0;}
+            if(!a[2])return 0;
+            if((U32)n>=a[2])n=(unsigned)(a[2]-1uL);
+            p=GUI_OUT(a[3],n+1u);if(!p)return "invalid owned caption output";
+            memcpy(p,caption,n);p[n]=0;GUI_COMMIT(a[3],n+1u);c->r[0]=n;return 0;
+        }
+#endif
         if(a[1]==WM_SYSCOMMAND&&(a[2]&0xfff0u)==SC_CLOSE) {
 #ifdef W32_WIDE_GUI
             if(sysmenu.flags){c->r[0]=0;return 0;}

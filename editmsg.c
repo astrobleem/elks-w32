@@ -67,7 +67,9 @@ static LRESULT WINAPI proc(HWND w,UINT m,WPARAM wp,LPARAM lp)
         msg(EM_SETMODIFY,1,0);need(msg(EM_GETMODIFY,0,0)==1,42);
         msg(EM_SETMODIFY,0,0);need(!msg(EM_GETMODIFY,0,0),43);
 #ifdef BAD_HANDLE
-        SendMessageA(w,WM_GETTEXTLENGTH,0,0);ExitProcess(98);
+        /* The main owned caption now supports this text message; a foreign
+           full-width token must still refuse without aliasing HWND_ONE. */
+        SendMessageA((HWND)0x10001u,WM_GETTEXTLENGTH,0,0);ExitProcess(98);
 #elif defined(BAD_MESSAGE)
         msg(0x0400u,0,0);ExitProcess(98);
 #elif defined(BAD_BUFFER)
