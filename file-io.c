@@ -1,0 +1,248 @@
+/* Native ELKS-only delegated file capability implementation, separate
+   from the interpreted CPU core to fit ordinary segmented code banks. */
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#include <fcntl.h>
+#include <errno.h>
+#include "file-io.h"
+typedef uint8_t U8;
+typedef uint32_t U32;
+#include "file-model.h"
+#define FILE_DIR "/w32files"
+#define FILE_FD 3
+#define OUTPUT_FD 4
+static struct file_model file_state;
+static char file_authorized[FILE_NAME_CAP];
+static struct stat file_stat;
+static int file_ready;
+static unsigned file_error=5u;
+static struct output_model output_state;
+static char output_authorized[FILE_NAME_CAP];
+static struct stat output_stat;
+static int output_ready;
+static unsigned output_error=5u;
+static int file_regular(const struct stat *st)
+{
+    return S_ISREG(st->st_mode)&&st->st_nlink==1&&st->st_uid==geteuid()&&
+           !(st->st_mode&(S_IWGRP|S_IWOTH|S_ISUID|S_ISGID))&&st->st_size>=0;
+}
+static int file_same_object(const struct stat *a,const struct stat *b)
+{
+    return a->st_dev==b->st_dev&&a->st_ino==b->st_ino&&a->st_mode==b->st_mode&&
+           a->st_uid==b->st_uid&&a->st_nlink==b->st_nlink;
+}
+static int file_same(const struct stat *a,const struct stat *b)
+{
+    return file_same_object(a,b)&&a->st_size==b->st_size&&
+           a->st_mtime==b->st_mtime&&a->st_ctime==b->st_ctime;
+}
+/* The native launcher explicitly provides descriptor 3 with ordinary
+   read-only shell redirection. We do not open a pathname supplied by a
+   PE. The given directory and pathname are checked only as metadata to
+   match that already-opened capability; an invalid capability is never read. */
+static void file_prepare(void)
+{
+    const char *name=getenv("W32FILE");
+    char path[sizeof FILE_DIR+FILE_NAME_CAP+1u];
+    struct stat dir,entry,fd;
+    int flags;
+    if(!name||!*name)return;
+    /* A designated descriptor must not reach a subsequently launched
+       Nano-X child even when the name or capability metadata is rejected. */
+    if(fcntl(FILE_FD,F_SETFD,FD_CLOEXEC)<0)return;
+    if(!file_name_valid(name)){file_error=123u;return;}
+    strcpy(file_authorized,name);
+    if(lstat(FILE_DIR,&dir)<0||!S_ISDIR(dir.st_mode)||dir.st_uid!=geteuid()||
+       (dir.st_mode&0777u)!=0700u)return;
+    strcpy(path,FILE_DIR "/");strcat(path,name);
+    if(lstat(path,&entry)<0){if(errno==ENOENT)file_error=2u;return;}
+    if(!file_regular(&entry)||entry.st_dev!=dir.st_dev)return;
+    if((U32)entry.st_size>FILE_SIZE_CAP){file_error=223u;return;}
+    flags=fcntl(FILE_FD,F_GETFL);
+    if(flags<0||(flags&O_ACCMODE)!=O_RDONLY||fstat(FILE_FD,&fd)<0||
+       !file_regular(&fd)||!file_same(&entry,&fd))return;
+    file_stat=fd;file_state.size=(U32)fd.st_size;file_ready=1;
+}
+static int file_still_valid(void)
+{
+    struct stat st;
+    return file_ready&&fstat(FILE_FD,&st)>=0&&file_regular(&st)&&file_same(&file_stat,&st);
+}
+/* A second explicit operator-owned capability: an already empty regular
+   file, supplied separately using append-only redirection. No native create,
+   open, truncate, rename, unlink or overwrite operations occur here. */
+static int output_flags_ok(void)
+{
+    int flags=fcntl(OUTPUT_FD,F_GETFL);
+    return flags>=0&&(flags&O_ACCMODE)==O_WRONLY&&(flags&O_APPEND)&&!(flags&O_TRUNC);
+}
+static void output_prepare(void)
+{
+    const char *name=getenv("W32OUT"),*input=getenv("W32FILE");
+    char path[sizeof FILE_DIR+FILE_NAME_CAP+1u];
+    struct stat dir,entry,fd;
+    if(!name||!*name)return;
+    if(fcntl(OUTPUT_FD,F_SETFD,FD_CLOEXEC)<0)return;
+    if(!file_name_valid(name)){output_error=123u;return;}
+    strcpy(output_authorized,name);
+    if(file_name_valid(input)&&file_name_equal(name,input))return;
+    if(lstat(FILE_DIR,&dir)<0||!S_ISDIR(dir.st_mode)||dir.st_uid!=geteuid()||
+       (dir.st_mode&0777u)!=0700u)return;
+    strcpy(path,FILE_DIR "/");strcat(path,name);
+    if(lstat(path,&entry)<0){if(errno==ENOENT)output_error=2u;return;}
+    if(!file_regular(&entry)||entry.st_dev!=dir.st_dev)return;
+    if(entry.st_size){output_error=80u;return;} /* Never truncate an existing nonempty file. */
+    if(!output_flags_ok()||fstat(OUTPUT_FD,&fd)<0||!file_regular(&fd)||
+       !file_same(&entry,&fd))return;
+    if(file_ready&&file_same_object(&file_stat,&fd))return;
+    output_stat=fd;output_ready=1;
+}
+static int output_still_valid(void)
+{
+    struct stat st;
+    return output_ready&&!output_state.failed&&output_flags_ok()&&
+           fstat(OUTPUT_FD,&st)>=0&&file_regular(&st)&&
+           file_same(&output_stat,&st)&&(U32)st.st_size==output_state.size;
+}
+static int output_release(void)
+{
+    unsigned remaining=output_state.active;
+    if(!output_ready)return 1;
+    output_ready=0;output_close(&output_state);
+    if(close(OUTPUT_FD)<0)return 0;
+    printf("W32 OUTPUT CAPABILITY CLOSED: %lu verified bytes, %u remaining guest handles released\n",
+           (unsigned long)output_state.size,remaining);
+    return 1;
+}
+static const char *legacy_output_api(unsigned api,U32 *a,U32 *result,U32 *last_error)
+{
+    U8 buf[FILE_READ_CAP];
+    struct stat st;
+    unsigned n,terminated;
+    int got,error;
+    U32 h;
+    *result=0xffffffffuL;
+    if(api==W32_FILE_CREATE){
+        if(a[1]){*last_error=87u;return 0;}
+        if(!w32_file_scan(a[0],buf,FILE_NAME_CAP,&n,&terminated))return "invalid _lcreat counted path";
+        if(!terminated||!file_name_valid((const char *)buf)){*last_error=123u;return 0;}
+        if(!output_authorized[0]||!file_name_equal((const char *)buf,output_authorized)){
+            *last_error=5u;return 0;
+        }
+        if(output_state.claimed){*last_error=80u;return 0;}
+        if(!output_ready){*last_error=output_error;return 0;}
+        if(!output_still_valid()){*last_error=29u;return 0;}
+        h=output_claim(&output_state);
+        if(!h){*last_error=80u;return 0;}
+        *result=h;return 0;
+    }
+    if(!output_ready||!output_state.active){*last_error=6u;return 0;}
+    if(api==W32_FILE_CLOSE){
+        output_close(&output_state);
+        if(!output_release()){*last_error=29u;return 0;}
+        *result=0;return 0;
+    }
+    if(api==W32_FILE_READ){*last_error=5u;return 0;}
+    if(!output_still_valid()){output_state.failed=1;*last_error=29u;return 0;}
+    if(api==W32_FILE_SEEK){
+        if(!output_query(&output_state,a[1],a[2],result))*last_error=87u;
+        return 0;
+    }
+    /* Zero-byte _lwrite may truncate in legacy APIs; exclude it and all
+       rewinds. The entire bounded source is copied before a native write. */
+    if(!output_accepts(&output_state,a[2])){*last_error=87u;return 0;}
+    n=(unsigned)a[2];
+    if(!w32_file_span(a[1],n,0)||!w32_file_read(a[1],buf,n))
+        return "invalid _lwrite guest source";
+    got=write(OUTPUT_FD,buf,n);error=errno;
+    if(got<=0||(unsigned)got>n){
+        output_state.failed=1;*last_error=got<0&&error==ENOSPC?112u:29u;return 0;
+    }
+    /* Report only verified appended bytes, including an actual short write.
+       A changed or unverifiable output poisons the capability; never repair
+       it by truncating, retrying blindly or rewriting earlier bytes. */
+    if(fstat(OUTPUT_FD,&st)<0||!file_regular(&st)||!file_same_object(&output_stat,&st)||
+       (U32)st.st_size!=output_state.size+(unsigned)got||
+       !output_commit(&output_state,n,(unsigned)got)){
+        output_state.failed=1;*last_error=29u;return 0;
+    }
+    output_stat=st;*result=(unsigned)got;return 0;
+}
+int w32_files_release(void)
+{
+    unsigned i,remaining=0;
+    int ok=1;
+    if(file_ready){
+        for(i=0;i<FILE_SLOT_CAP;++i)if(file_state.slots[i].handle){
+            ++remaining;file_slot_close(&file_state.slots[i]);
+        }
+        file_ready=0;
+        if(close(FILE_FD)<0)ok=0;
+        else printf("W32 FILE CAPABILITY CLOSED: %u remaining guest handles released\n",remaining);
+    }
+    if(!output_release())ok=0;
+    return ok;
+}
+static const char *legacy_read_api(unsigned api,U32 *a,U32 *result,U32 *last_error)
+{
+    struct file_slot *slot;
+    U32 h;
+    unsigned n,done;
+    U8 buf[FILE_READ_CAP];
+    int got;
+    *result=0xffffffffuL; /* HFILE_ERROR / unsigned UINT error */
+    if(api==W32_FILE_OPEN){
+        unsigned terminated;
+        if(a[1]!=0u&&a[1]!=0x40u){*last_error=5u;return 0;}
+        if(!w32_file_scan(a[0],buf,FILE_NAME_CAP,&n,&terminated))return "invalid _lopen counted path";
+        if(!terminated||!file_name_valid((const char *)buf)){*last_error=123u;return 0;}
+        if(!file_authorized[0]||!file_name_equal((const char *)buf,file_authorized)){
+            *last_error=5u;return 0;
+        }
+        if(!file_ready){*last_error=file_error;return 0;}
+        if(!file_still_valid()){*last_error=30u;return 0;}
+        h=file_slot_open(&file_state);
+        if(!h){*last_error=4u;return 0;}
+        *result=h;return 0;
+    }
+    slot=file_slot_find(&file_state,a[0]);
+    if(!file_ready||!slot){*last_error=6u;return 0;}
+    if(api==W32_FILE_CLOSE){file_slot_close(slot);*result=0;return 0;}
+    if(api==W32_FILE_WRITE){*last_error=5u;return 0;}
+    if(!file_still_valid()){*last_error=30u;return 0;}
+    if(api==W32_FILE_SEEK){
+        if(!file_slot_seek(&file_state,slot,a[1],a[2],result))*last_error=87u;
+        return 0;
+    }
+    if(a[2]>FILE_READ_CAP){*last_error=87u;return 0;}
+    if(!a[2]){*result=0;return 0;}
+    n=(unsigned)a[2];
+    if(!w32_file_span(a[1],n,1))return "invalid _lread guest destination";
+    if((U32)n>file_state.size-slot->pos)n=(unsigned)(file_state.size-slot->pos);
+    if(!n){*result=0;return 0;}
+    if(lseek(FILE_FD,(off_t)slot->pos,SEEK_SET)!=(off_t)slot->pos){*last_error=30u;return 0;}
+    /* Only commit the exact bytes after a complete bounded native read. */
+    for(done=0;done<n;done+=(unsigned)got){
+        got=read(FILE_FD,buf+done,n-done);
+        if(got<=0||(unsigned)got>n-done){*last_error=30u;return 0;}
+    }
+    if(!file_still_valid()){*last_error=30u;return 0;}
+    if(!w32_file_write(a[1],buf,n))return "invalid _lread guest destination";
+    slot->pos+=n;*result=n;return 0;
+}
+
+void w32_files_prepare(int read_enabled,int write_enabled)
+{
+    if(read_enabled)file_prepare();
+    if(write_enabled)output_prepare();
+}
+const char *w32_files_api(unsigned api,U32 *a,U32 *result,U32 *last_error)
+{
+    if(api==W32_FILE_CREATE||(api!=W32_FILE_OPEN&&a[0]==FILE_OUTPUT_HANDLE))
+        return legacy_output_api(api,a,result,last_error);
+    return legacy_read_api(api,a,result,last_error);
+}

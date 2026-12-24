@@ -8,6 +8,7 @@ int main(void)
 {
     struct file_model m={{{0,0}},535u,0};
     struct file_slot *slot;
+    struct output_model out={0,0,0,0};
     U32 a,b,c,d,e,pos;
     assert(file_name_valid("NOTE.TXT")&&file_name_valid("abcdefgh.123"));
     assert(file_name_valid("A")&&file_name_valid("a_b-c.TXT"));
@@ -30,5 +31,18 @@ int main(void)
     e=file_slot_open(&m);assert(e&&e!=a&&file_slot_find(&m,e)->pos==0);
     file_slot_close(file_slot_find(&m,e));m.next=FILE_TOKEN_LIMIT;
     assert(!file_slot_open(&m));
-    puts("File capability basename/virtual-handle/independent bounded seek model passed");
+    assert(output_claim(&out)==FILE_OUTPUT_HANDLE&&!output_claim(&out));
+    assert(output_query(&out,0,0,&pos)&&pos==0);
+    assert(!output_accepts(&out,0)&&!output_accepts(&out,513));
+    assert(output_commit(&out,512,128)&&out.size==128); /* verified short count */
+    assert(!output_commit(&out,512,513)&&out.size==128);
+    assert(!output_commit(&out,1,0)&&out.size==128);
+    assert(output_query(&out,0,1,&pos)&&pos==128);
+    assert(output_query(&out,0,2,&pos)&&pos==128);
+    assert(!output_query(&out,0,0,&pos)&&!output_query(&out,(U32)-1,1,&pos));
+    assert(output_commit(&out,384,384));
+    while(out.size<FILE_SIZE_CAP)assert(output_commit(&out,512,512));
+    assert(out.size==FILE_SIZE_CAP&&!output_accepts(&out,1));
+    output_close(&out);assert(!output_claim(&out)&&!output_query(&out,0,1,&pos));
+    puts("File capability basename/read handles/bounded seek and one-use append-only output model passed");
 }

@@ -1,4 +1,4 @@
-/* A tiny read-only file capability model. No guest-controlled native path
+/* Tiny delegated file capability models. No guest-controlled native path
    or descriptor; names are bare, strict ASCII 8.3 (case-insensitive match). */
 #define FILE_NAME_CAP 13u
 #define FILE_SLOT_CAP 4u
@@ -80,4 +80,34 @@ static int file_slot_seek(struct file_model *m,struct file_slot *slot,U32 offset
         base+=offset;
     }
     slot->pos=base;*result=base;return 1;
+}
+
+/* Separate one-use append-only output handle. Never recycled or positioned
+   before the already verified output end. */
+#define FILE_OUTPUT_HANDLE 0x62000001uL
+struct output_model { U32 size; unsigned claimed,active,failed; };
+static U32 output_claim(struct output_model *m)
+{
+    if(m->claimed||m->active||m->failed||m->size)return 0;
+    m->claimed=m->active=1;return FILE_OUTPUT_HANDLE;
+}
+static int output_accepts(const struct output_model *m,U32 n)
+{
+    return m->active&&!m->failed&&n&&n<=FILE_READ_CAP&&
+           m->size<=FILE_SIZE_CAP&&n<=FILE_SIZE_CAP-m->size;
+}
+static int output_commit(struct output_model *m,U32 requested,U32 actual)
+{
+    if(!output_accepts(m,requested)||!actual||actual>requested)return 0;
+    m->size+=actual;return 1;
+}
+static int output_query(const struct output_model *m,U32 offset,U32 origin,U32 *result)
+{
+    if(!m->active||m->failed||origin>2u||
+       (origin==0u?offset!=m->size:offset!=0u))return 0;
+    *result=m->size;return 1;
+}
+static void output_close(struct output_model *m)
+{
+    m->active=0;
 }

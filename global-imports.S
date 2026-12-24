@@ -1,5 +1,13 @@
 /* Original PE32 ordinary global-heap witness imports. */
 .text
+#ifdef WITH_FILESAVE
+.globl _lcreat
+_lcreat:
+    jmp *iat_lcreat
+.globl _lwrite
+_lwrite:
+    jmp *iat_lwrite
+#endif
 #ifdef WITH_FILEIO
 .globl _lopen
 _lopen:
@@ -62,6 +70,10 @@ ilt_KERNEL32:
     .long api_lstrlenA-0x400000
     .long api_lstrcpynA-0x400000
     .long api_lstrcmpA-0x400000
+#ifdef WITH_FILESAVE
+    .long api_lcreat-0x400000
+    .long api_lwrite-0x400000
+#endif
 #ifdef WITH_FILEIO
     .long api_lopen-0x400000
     .long api_lread-0x400000
@@ -82,6 +94,10 @@ iat_GetLastError: .long api_GetLastError-0x400000
 iat_lstrlenA: .long api_lstrlenA-0x400000
 iat_lstrcpynA: .long api_lstrcpynA-0x400000
 iat_lstrcmpA: .long api_lstrcmpA-0x400000
+#ifdef WITH_FILESAVE
+iat_lcreat: .long api_lcreat-0x400000
+iat_lwrite: .long api_lwrite-0x400000
+#endif
 #ifdef WITH_FILEIO
 iat_lopen: .long api_lopen-0x400000
 iat_lread: .long api_lread-0x400000
@@ -112,6 +128,12 @@ api_lstrcpynA: .word 0
     .asciz "lstrcpynA"
 api_lstrcmpA: .word 0
     .asciz "lstrcmpA"
+#ifdef WITH_FILESAVE
+api_lcreat: .word 0
+    .asciz "_lcreat"
+api_lwrite: .word 0
+    .asciz "_lwrite"
+#endif
 #ifdef WITH_FILEIO
 api_lopen: .word 0
     .asciz "_lopen"

@@ -17,4 +17,4 @@ test -f "$nx/src/include/nano-X.h"
     -Wall -Wextra -Werror -Os -DW32_ELKS_WIDE -DW32_NANOX -DELKS=1 \
     -DMWCONFIG_FILE='"mwconfig.elks"' \
     -I"$elks/include" -I"$elks/libc/include" -I"$elks/elks/include" -I"$nx/src/include" \
-    -o "$out" w32.c message-nx.c window-nx.c "$nx/libnano-X-medium.a"
+    -o "$out" w32.c message-nx.c window-nx.c file-io.c "$nx/libnano-X-medium.a"
