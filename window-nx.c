@@ -454,17 +454,23 @@ int w32_window_take_exposure(void)
 }
 #include "key-event.h"
 #if defined(W32_ELKS_WIDE) && defined(W32_NANOX)
-int w32_window_event(unsigned *msg, unsigned *key, unsigned *character,unsigned *mods,unsigned *target)
+int w32_window_event(unsigned *msg, unsigned *key, unsigned *character,unsigned *mods,unsigned *target,int poll)
 #else
 int w32_window_event(unsigned *msg, unsigned *key, unsigned *character)
 #endif
 {
     GR_EVENT ev;
+#if defined(W32_ELKS_WIDE) && defined(W32_NANOX)
+    unsigned poll_budget=32u;
+#endif
     *character=0;
 #if defined(W32_ELKS_WIDE) && defined(W32_NANOX)
     *mods=0;*target=1u;
 #endif
     for (;;) {
+#if defined(W32_ELKS_WIDE) && defined(W32_NANOX)
+        if(poll&&!poll_budget--)return 2;
+#endif
         if(held_valid){ev=held_event;held_valid=0;}
         else if (period) {
             unsigned long now, remaining;
@@ -474,18 +480,35 @@ int w32_window_event(unsigned *msg, unsigned *key, unsigned *character)
                 deadline=now+period;
                 remaining=period;
             }
-            GrGetNextEventTimeout(&ev,(long)remaining<=0 ?
-                GR_TIMEOUT_POLL : GR_TIMEOUT_MSECS(remaining));
-            if (ev.type == GR_EVENT_TYPE_TIMEOUT) {
+            GrGetNextEventTimeout(&ev,
+#if defined(W32_ELKS_WIDE) && defined(W32_NANOX)
+                poll ? GR_TIMEOUT_POLL :
+#endif
+                (long)remaining<=0 ? GR_TIMEOUT_POLL : GR_TIMEOUT_MSECS(remaining));
+            if (ev.type == GR_EVENT_TYPE_TIMEOUT
+#if defined(W32_ELKS_WIDE) && defined(W32_NANOX)
+                ||(poll&&ev.type==GR_EVENT_TYPE_NONE)
+#endif
+            ) {
                 if (!now_ms(&now)) return 0;
                 if ((long)(now-deadline)>=0) {
                     deadline=now+period; /* never flood a delayed application */
                     *msg=0x0113; *key=1;
                     return 1;
                 }
+#if defined(W32_ELKS_WIDE) && defined(W32_NANOX)
+                if(poll)return 2;
+#endif
                 continue;
             }
-        } else GrGetNextEvent(&ev);
+        }
+#if defined(W32_ELKS_WIDE) && defined(W32_NANOX)
+        else if(poll){
+            GrGetNextEventTimeout(&ev,GR_TIMEOUT_POLL);
+            if(ev.type==GR_EVENT_TYPE_TIMEOUT||ev.type==GR_EVENT_TYPE_NONE)return 2;
+        }
+#endif
+        else GrGetNextEvent(&ev);
         *key = 0;
         if (ev.type == GR_EVENT_TYPE_EXPOSURE && ev.exposure.wid == win) {
             *msg = 0x000f;

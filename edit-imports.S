@@ -1,5 +1,22 @@
 /* Original independent child EDIT fixture imports. */
 .text
+#ifdef WITH_POST
+.globl PostMessageA
+PostMessageA:
+    jmp *iat_PostMessageA
+.globl PeekMessageA
+PeekMessageA:
+    jmp *iat_PeekMessageA
+.globl GetLastError
+GetLastError:
+    jmp *iat_GetLastError
+.globl SetTimer
+SetTimer:
+    jmp *iat_SetTimer
+.globl KillTimer
+KillTimer:
+    jmp *iat_KillTimer
+#endif
 .globl ExitProcess
 ExitProcess:
     jmp *iat_ExitProcess
@@ -108,6 +125,9 @@ GetSubMenu:
 ilt_KERNEL32:
     .long api_ExitProcess-0x400000
     .long api_GetModuleHandleA-0x400000
+#ifdef WITH_POST
+    .long api_GetLastError-0x400000
+#endif
     .long api_lstrcmpA-0x400000
     .long 0
 ilt_USER32:
@@ -118,6 +138,12 @@ ilt_USER32:
     .long api_SetDlgItemTextA-0x400000
     .long api_GetDlgItemTextA-0x400000
     .long api_SendDlgItemMessageA-0x400000
+#endif
+#ifdef WITH_POST
+    .long api_PostMessageA-0x400000
+    .long api_PeekMessageA-0x400000
+    .long api_SetTimer-0x400000
+    .long api_KillTimer-0x400000
 #endif
     .long api_GetMenu-0x400000
     .long api_GetSubMenu-0x400000
@@ -151,6 +177,9 @@ ilt_GDI32:
 iat_KERNEL32:
 iat_ExitProcess: .long api_ExitProcess-0x400000
 iat_GetModuleHandleA: .long api_GetModuleHandleA-0x400000
+#ifdef WITH_POST
+iat_GetLastError: .long api_GetLastError-0x400000
+#endif
 iat_lstrcmpA: .long api_lstrcmpA-0x400000
     .long 0
 iat_USER32:
@@ -161,6 +190,12 @@ iat_SendMessageA: .long api_SendMessageA-0x400000
 iat_SetDlgItemTextA: .long api_SetDlgItemTextA-0x400000
 iat_GetDlgItemTextA: .long api_GetDlgItemTextA-0x400000
 iat_SendDlgItemMessageA: .long api_SendDlgItemMessageA-0x400000
+#endif
+#ifdef WITH_POST
+iat_PostMessageA: .long api_PostMessageA-0x400000
+iat_PeekMessageA: .long api_PeekMessageA-0x400000
+iat_SetTimer: .long api_SetTimer-0x400000
+iat_KillTimer: .long api_KillTimer-0x400000
 #endif
 iat_GetMenu: .long api_GetMenu-0x400000
 iat_GetSubMenu: .long api_GetSubMenu-0x400000
@@ -202,6 +237,18 @@ api_GetDlgItemTextA: .word 0
     .asciz "GetDlgItemTextA"
 api_SendDlgItemMessageA: .word 0
     .asciz "SendDlgItemMessageA"
+#endif
+#ifdef WITH_POST
+api_PostMessageA: .word 0
+    .asciz "PostMessageA"
+api_PeekMessageA: .word 0
+    .asciz "PeekMessageA"
+api_GetLastError: .word 0
+    .asciz "GetLastError"
+api_SetTimer: .word 0
+    .asciz "SetTimer"
+api_KillTimer: .word 0
+    .asciz "KillTimer"
 #endif
 api_ExitProcess: .word 0
     .asciz "ExitProcess"

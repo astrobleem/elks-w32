@@ -74,6 +74,7 @@ enum { API_EXIT, API_MESSAGE, API_MODULE, API_REGISTER, API_CREATE,
        API_GLOBALALLOC, API_GLOBALLOCK, API_GLOBALUNLOCK, API_GLOBALFREE,
        API_DLGSETTEXT, API_DLGGETTEXT, API_DLGSENDMESSAGE,
        API_OLDTEXTSIZE, API_TEXTCHARSET,
+       API_POSTMESSAGE, API_PEEKMESSAGE,
 #endif
        API_CHARNEXT, API_CHARPREV, API_STRCPYN, API_STRCMPI, API_STRCAT,
        API_FILETITLE, API_DATEFORMAT, API_TIMEFORMAT,
@@ -169,7 +170,9 @@ static struct api { const char *dll; const char *name; unsigned argc; U32 iat; }
     {"USER32.DLL","GetDlgItemTextA",4,0},
     {"USER32.DLL","SendDlgItemMessageA",5,0},
     {"GDI32.DLL","GetTextExtentPointA",4,0},
-    {"GDI32.DLL","GetTextCharset",1,0}
+    {"GDI32.DLL","GetTextCharset",1,0},
+    {"USER32.DLL","PostMessageA",4,0},
+    {"USER32.DLL","PeekMessageA",5,0}
 #endif
     ,{"USER32.DLL","CharNextA",1,0},
     {"USER32.DLL","CharPrevA",2,0},
@@ -1092,6 +1095,9 @@ static unsigned initial_invalid, paint_erase, next_paint_erase, pending_char, la
 #ifdef W32_WIDE_GUI
 static unsigned last_mods,pending_char_message,last_hwnd,pending_char_hwnd,pending_char_mods;
 #include "wide-edit.h"
+#include "wide-post.h"
+static struct post_queue posts;
+static unsigned posted_before_char;
 #endif
 static U32 class_background;
 static unsigned winw, winh;
@@ -1277,6 +1283,7 @@ static void close_window(void)
     initial_invalid=paint_erase=next_paint_erase=pending_char=last_char=0;
 #ifdef W32_WIDE_GUI
     last_mods=pending_char_message=last_hwnd=pending_char_hwnd=pending_char_mods=0;
+    posts.head=posts.count=posted_before_char=0;
     class_menu.count=0;edit_live=edit_ever=0;
 #endif
     painting = 0; timer_period=0;common_live=display_dc_live=0;
@@ -1370,7 +1377,8 @@ static const char *win_api(struct cpu *c, unsigned api, U32 *a)
     GUI_STORAGE;
     unsigned i,m,key,character,width,height,n,tw,th;
 #ifdef W32_WIDE_GUI
-    unsigned mods=0,target=HWND_ONE;
+    unsigned mods=0,target=HWND_ONE,posted=0,peek=0;
+    struct post_item item;
     struct accel_table *accel;
     struct w32_menu_item *mi;
 #endif
@@ -1441,7 +1449,7 @@ static const char *win_api(struct cpu *c, unsigned api, U32 *a)
     case API_GLOBALFREE:
         c->r[0]=global_free(a[0]);return 0;
     case API_LASTERROR:
-        /* Error status from supported process-owned heap and date/time APIs. */
+        /* Error status from supported heap, date/time and owned posting APIs. */
         c->r[0]=local_last_error;return 0;
     case API_LOADACCEL:
         c->r[0]=0;
@@ -1739,24 +1747,48 @@ static const char *win_api(struct cpu *c, unsigned api, U32 *a)
 #endif
 #endif
         c->r[0]=cursor_value;cursor_value=a[0];return 0;
+#ifdef W32_WIDE_GUI
+    case API_POSTMESSAGE:
+        c->r[0]=0;
+        if(!window_live||destroying||a[0]!=HWND_ONE){local_last_error=1400;return 0;}
+        if(!post_allowed(a[1],a[2],a[3])){local_last_error=87;return 0;}
+        if(!post_push(&posts,a[1],a[2],a[3])){local_last_error=1816;return 0;}
+        c->r[0]=1;return 0;
+    case API_PEEKMESSAGE:
+        peek=1;
+        if(a[4]!=1u)return "only PM_REMOVE PeekMessageA supported";
+        /* fall through: one unfiltered message, same dispatch ownership */
+#endif
     case API_GETMESSAGE:
         if (a[1] || a[2] || a[3] || c->depth || dispatchable)
             return "only unfiltered main-thread GetMessageA supported";
         p = GUI_OUT(a[0],28); /* classic MSG uses the first 28 bytes */
         if (!p) return "invalid MSG buffer";
-        memset(p,0,28);
         if (quitting) {
-            w32(p+4,WM_QUIT);
+            memset(p,0,28);w32(p+4,WM_QUIT);
             w32(p+8,quitcode);GUI_COMMIT(a[0],28);
+#ifdef W32_WIDE_GUI
+            if(peek){quitting=0;c->r[0]=1;return 0;}
+#endif
             c->r[0] = 0;
             return 0;
         }
         if (!window_live || !visible || destroying) return "no active window";
         key=character=0;
+#ifdef W32_WIDE_GUI
+        /* Preserve arrival order around a real key's translated character:
+           posts already queued when TranslateMessage ran precede it; later
+           posts follow it. Other posted messages precede input/paint. */
+        if(posts.count&&(!pending_char||posted_before_char)){
+            if(!post_pop(&posts,&item))return "invalid owned post queue";
+            if(pending_char&&posted_before_char)--posted_before_char;
+            m=(unsigned)item.message;posted=1;
+        } else
+#endif
         if(pending_char) {
 #ifdef W32_WIDE_GUI
             m=pending_char_message;pending_char_message=0;
-            target=pending_char_hwnd;pending_char_hwnd=0;mods=pending_char_mods;pending_char_mods=0;
+            target=pending_char_hwnd;pending_char_hwnd=0;mods=pending_char_mods;pending_char_mods=0;posted_before_char=0;
 #else
             m=WM_CHAR;
 #endif
@@ -1774,7 +1806,9 @@ static const char *win_api(struct cpu *c, unsigned api, U32 *a)
         else {
             do {
 #ifdef W32_WIDE_GUI
-                if(!w32_window_event(&m,&key,&character,&mods,&target))return "Nano-X event failure";
+                i=w32_window_event(&m,&key,&character,&mods,&target,(int)peek);
+                if(!i)return "Nano-X event failure";
+                if(i==2u){c->r[0]=0;return 0;}
 #else
                 if(!w32_window_event(&m,&key,&character))return "Nano-X event failure";
 #endif
@@ -1784,9 +1818,10 @@ static const char *win_api(struct cpu *c, unsigned api, U32 *a)
 #else
         else return "GetMessageA: Nano-X backend unavailable";
 #endif
-        last_msg=m; last_wp=key;
+        memset(p,0,28);last_msg=m;last_wp=key;
 #ifdef W32_WIDE_GUI
-        last_lp=m==WM_INITMENUPOPUP?(U32)(key-MENU_FIRST-1u):w32_key_lparam(m);
+        if(posted){last_wp=item.wp;last_lp=item.lp;}
+        else last_lp=m==WM_INITMENUPOPUP?(U32)(key-MENU_FIRST-1u):w32_key_lparam(m);
 #else
         last_lp=(m==WM_KEYDOWN||m==WM_CHAR)?1uL:0uL;
 #endif
@@ -1815,7 +1850,7 @@ static const char *win_api(struct cpu *c, unsigned api, U32 *a)
 #ifdef W32_WIDE_GUI
         if((last_msg==WM_KEYDOWN||last_msg==WM_SYSKEYDOWN)&&last_char&&!pending_char) {
             pending_char_message=last_msg==WM_SYSKEYDOWN?WM_SYSCHAR:WM_CHAR;
-            pending_char_hwnd=last_hwnd;pending_char_mods=last_mods;
+            pending_char_hwnd=last_hwnd;pending_char_mods=last_mods;posted_before_char=posts.count;
 #else
         if(last_msg==WM_KEYDOWN&&last_char&&!pending_char) {
 #endif
@@ -2603,6 +2638,9 @@ static const char *run_pe(U32 *result)
                 else error=win_api(&c,api,args);
                 if (error) return error;
                 if (api==API_GETMESSAGE) burst=0;
+#ifdef W32_WIDE_GUI
+                if(api==API_PEEKMESSAGE&&c.r[0])burst=0;
+#endif
 #endif
             } else return "unsupported FF operand";
         } else if(op==0xa0||op==0xa2) {
