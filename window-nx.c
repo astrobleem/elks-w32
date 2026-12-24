@@ -1,0 +1,572 @@
+/* Ordinary Nano-X client for a single simple fixed-size Win32 window. */
+#include <stdio.h>
+#include <string.h>
+#include <sys/time.h>
+#include "nano-X.h"
+#include "window-nx.h"
+
+static GR_WINDOW_ID win, bitmap;
+static GR_GC_ID gc;
+static GR_CURSOR_ID transparent_cursor;
+static int display_open, held_valid;
+static GR_EVENT held_event;
+static GR_FONT_ID fixed_font, active_font;
+static struct w32_text_metrics font_metrics[2];
+static unsigned long text_bg;
+static int text_bg_valid, text_opaque, screen_width, screen_height;
+static unsigned long screen_colors;
+static int palette_valid,pixel_valid;
+static unsigned long palette_rgb[16],pixel_request,pixel_result;
+static GR_PIXELVAL last_pixel;
+static int ww, wh;
+static char caption[49];
+static unsigned period;
+static unsigned long deadline;
+/* ELKS exposes wall time rather than clock_gettime. Use wrap-safe low
+ * milliseconds and coalesce delays; a backwards adjustment resets the timer. */
+static int now_ms(unsigned long *value)
+{
+    struct timeval tv;
+    if (gettimeofday(&tv,0)<0) return 0;
+    *value = (unsigned long)tv.tv_sec*1000UL+(unsigned long)tv.tv_usec/1000UL;
+    return 1;
+}
+int w32_window_settimer(unsigned ms)
+{
+    unsigned long now;
+    if (!ms) { period=0; return 1; }
+    if (!now_ms(&now)) return 0;
+    period=ms; deadline=now+ms;
+    return 1;
+}
+
+static void color(GR_COLOR c)
+{
+    GrSetGCForeground(gc, c);
+}
+static void use_background(int opaque)
+{
+    if (opaque!=text_opaque) { GrSetGCUseBackground(gc,opaque?GR_TRUE:GR_FALSE);text_opaque=opaque; }
+}
+static void text(int x, int y, const char *s, unsigned n)
+{
+    GrText(win, gc, x, y, (void *)s, n, GR_TFASCII | GR_TFTOP);
+}
+int w32_display_open(void)
+{
+    GR_SCREEN_INFO si;
+    if(display_open)return 1;
+    if(GrOpen()<0)return 0;
+    GrGetScreenInfo(&si);
+    screen_width=si.cols;screen_height=si.rows;
+    screen_colors=si.ncolors<=256uL?si.ncolors:0xffffffffuL;
+    gc=GrNewGC();
+    if(!gc){GrClose();return 0;}
+    GrSetGCUseBackground(gc,GR_FALSE);
+    text_opaque=0;text_bg_valid=0;active_font=0;fixed_font=0;held_valid=0;transparent_cursor=0;
+    palette_valid=pixel_valid=0;
+    memset(font_metrics,0,sizeof font_metrics);
+    display_open=1;
+    return 1;
+}
+unsigned w32_system_metric(unsigned index)
+{
+    if(!display_open)return 0;
+    if(index==0)return (unsigned)screen_width;
+    if(index==1)return (unsigned)screen_height;
+    /* The runtime's own fixed 20-pixel caption; client excludes 22 top
+       pixels and two bottom border pixels. */
+    if(index==4)return 20u;
+    return 0;
+}
+int w32_window_open(const char *title, int x, int y, int w, int h, unsigned long background)
+{
+    if(win||!w32_display_open())return 0;
+    if(w<128||h<80||x<0||y<0||x>screen_width-w||y>screen_height-h)return 0;
+    win = GrNewWindowEx(GR_WM_PROPS_NODECORATE | GR_WM_PROPS_NOMOVE,
+                        title, GR_ROOT_WINDOW_ID, x, y, w, h,
+                        GR_RGB(background&255u,(background>>8)&255u,(background>>16)&255u));
+    if (!win) return 0;
+    ww = w; wh = h;
+    strcpy(caption, title);
+    GrSelectEvents(win, GR_EVENT_MASK_EXPOSURE | GR_EVENT_MASK_KEY_DOWN |
+                         GR_EVENT_MASK_BUTTON_UP | GR_EVENT_MASK_CLOSE_REQ);
+    return 1;
+}
+int w32_window_show(void)
+{
+    GR_WINDOW_INFO info;
+    if(!win)return 0;
+    GrMapWindow(win);
+    GrSetFocus(win);
+    GrFlush();GrGetWindowInfo(win,&info);
+    return info.wid==win&&info.mapped;
+}
+int w32_window_minimize(void)
+{
+    GR_WINDOW_INFO info;
+    if(!win)return 0;
+    GrUnmapWindow(win);
+    GrFlush();GrGetWindowInfo(win,&info);
+    return info.wid==win&&!info.mapped;
+}
+int w32_window_cursor(int hide)
+{
+    GR_WINDOW_INFO info;
+    GR_CURSOR_ID wanted;
+    GR_BITMAP zero[1]={0};
+    if(!win)return 0;
+    if(hide&&!transparent_cursor)
+        transparent_cursor=GrNewCursor(1,1,0,0,WHITE,BLACK,zero,zero);
+    if(hide&&!transparent_cursor)return 0;
+    wanted=hide?transparent_cursor:0;
+    GrSetWindowCursor(win,wanted);
+    GrFlush();GrGetWindowInfo(win,&info);
+    return info.wid==win&&info.cursor==wanted;
+}
+/* Only queued exposure events for our window are coalesced. A real key
+ * or close event stays in the Nano-X queue. */
+int w32_window_take_exposure(void)
+{
+    GR_EVENT ev;
+    unsigned n=0;
+    w32_window_flush();
+    /* This archived client supports poll, not GrPeekEvent. Retain the
+       first non-exposure event exactly for ordinary GetMessage delivery. */
+    while(n<16&&!held_valid) {
+        GrGetNextEventTimeout(&ev,GR_TIMEOUT_POLL);
+        if(ev.type==GR_EVENT_TYPE_TIMEOUT||ev.type==GR_EVENT_TYPE_NONE)break;
+        if(ev.type==GR_EVENT_TYPE_EXPOSURE&&ev.exposure.wid==win)++n;
+        else {held_event=ev;held_valid=1;}
+    }
+    return n!=0;
+}
+static unsigned virtual_key(unsigned ch)
+{
+    /* ASCII keyboard driver, US-layout character mapping. No invented
+       scan codes, modifier flags, or key releases. */
+    if(ch>='a'&&ch<='z')return ch-'a'+'A';
+    if((ch>='A'&&ch<='Z')||(ch>='0'&&ch<='9')||ch==32||ch==27)return ch;
+    switch(ch) {
+    case ';': case ':': return 0xba;
+    case '=': case '+': return 0xbb;
+    case ',': case '<': return 0xbc;
+    case '-': case '_': return 0xbd;
+    case '.': case '>': return 0xbe;
+    case '/': case '?': return 0xbf;
+    case '`': case '~': return 0xc0;
+    case '[': case '{': return 0xdb;
+    case '\\': case '|': return 0xdc;
+    case ']': case '}': return 0xdd;
+    case '\'': case '"': return 0xde;
+    case ')': return '0'; case '!': return '1'; case '@': return '2';
+    case '#': return '3'; case '$': return '4'; case '%': return '5';
+    case '^': return '6'; case '&': return '7'; case '*': return '8';
+    case '(': return '9';
+    default:return 0;
+    }
+}
+int w32_window_event(unsigned *msg, unsigned *key, unsigned *character)
+{
+    GR_EVENT ev;
+    *character=0;
+    for (;;) {
+        if(held_valid){ev=held_event;held_valid=0;}
+        else if (period) {
+            unsigned long now, remaining;
+            if (!now_ms(&now)) return 0;
+            remaining=deadline-now;
+            if ((long)remaining>0 && remaining>period) {
+                deadline=now+period;
+                remaining=period;
+            }
+            GrGetNextEventTimeout(&ev,(long)remaining<=0 ?
+                GR_TIMEOUT_POLL : GR_TIMEOUT_MSECS(remaining));
+            if (ev.type == GR_EVENT_TYPE_TIMEOUT) {
+                if (!now_ms(&now)) return 0;
+                if ((long)(now-deadline)>=0) {
+                    deadline=now+period; /* never flood a delayed application */
+                    *msg=0x0113; *key=1;
+                    return 1;
+                }
+                continue;
+            }
+        } else GrGetNextEvent(&ev);
+        *key = 0;
+        if (ev.type == GR_EVENT_TYPE_EXPOSURE && ev.exposure.wid == win) {
+            *msg = 0x000f;
+            return 1;
+        }
+        if (ev.type == GR_EVENT_TYPE_KEY_DOWN && ev.keystroke.wid == win) {
+            unsigned ch = ev.keystroke.ch;
+            if(ch==MWKEY_ESCAPE)ch=27;
+            *key=virtual_key(ch);
+            if(*key) {
+                *msg=0x0100;*character=ch;
+                return 1;
+            }
+        }
+        if(ev.type==GR_EVENT_TYPE_CLOSE_REQ&&ev.general.wid==win) {
+            *msg=0x0010;return 1;
+        }
+        /* A genuine button release in our caption's close box follows
+           normal SC_CLOSE -> WM_CLOSE, never synthesizes a keyboard key. */
+        if(ev.type==GR_EVENT_TYPE_BUTTON_UP&&ev.button.wid==win&&
+           (ev.button.changebuttons&GR_BUTTON_L)&&ev.button.x>=ww-22&&ev.button.y<20) {
+            *msg=0x0112;*key=0xf060;return 1;
+        }
+        if (ev.type == GR_EVENT_TYPE_ERROR || ev.type == GR_EVENT_TYPE_NONE) return 0;
+    }
+}
+void w32_window_beginpaint(int erase,unsigned long background)
+{
+    /* Chrome always uses the original system font and transparent text. */
+    w32_gdi_font(0);use_background(0);
+    color(WHITE);
+    /* Repaint chrome, never erase the client on an explicit no-erase
+     * invalidation. Full exposure/initial paints use the class brush. */
+    GrFillRect(win,gc,0,0,ww,22);
+    GrFillRect(win,gc,0,wh-2,ww,2);
+    GrFillRect(win,gc,0,22,2,wh-24);
+    GrFillRect(win,gc,ww-2,22,2,wh-24);
+    if(erase) {
+        color(GR_RGB(background&255u,(background>>8)&255u,(background>>16)&255u));
+        GrFillRect(win,gc,2,22,ww-4,wh-24);
+    }
+    color(BLACK); GrRect(win, gc, 0, 0, ww, wh);
+    color(GR_RGB(0,0,128)); GrFillRect(win,gc,2,2,ww-4,19);
+    color(WHITE); text(8,5,caption,strlen(caption));
+    color(GR_RGB(192,192,192)); GrFillRect(win,gc,ww-20,3,16,16);
+    color(BLACK); text(ww-16,4,"X",1);
+}
+void w32_window_fill(int l,int t,int r,int b,unsigned long cref)
+{
+    color(GR_RGB(cref&255u,(cref>>8)&255u,(cref>>16)&255u));
+    GrFillRect(win,gc,l+2,t+22,r-l,b-t);
+}
+int w32_bitmap_create(int w,int h)
+{
+    if (!win || bitmap) return 0;
+    bitmap=GrNewPixmap(w,h,NULL);
+    return bitmap!=0;
+}
+void w32_bitmap_fill(int l,int t,int r,int b,unsigned long cref)
+{
+    color(GR_RGB(cref&255u,(cref>>8)&255u,(cref>>16)&255u));
+    GrFillRect(bitmap,gc,l,t,r-l,b-t);
+}
+void w32_bitmap_blt(int x,int y,int w,int h,int sx,int sy)
+{
+    GrCopyArea(win,gc,x+2,y+22,w,h,bitmap,sx,sy,GR_MODE_COPY);
+}
+void w32_bitmap_destroy(void)
+{
+    if (bitmap) GrDestroyWindow(bitmap);
+    bitmap=0;
+}
+void w32_window_flush(void)
+{
+    GR_SCREEN_INFO si;
+    GrFlush();GrGetScreenInfo(&si);
+}
+void w32_window_endpaint(void)
+{
+    w32_window_flush();
+    puts("W32 WINDOW PAINTED");
+    fflush(stdout);
+}
+void w32_window_close(void)
+{
+    if (!display_open) return;
+    if(win)GrDestroyWindow(win);
+    if(transparent_cursor)GrDestroyCursor(transparent_cursor);
+    transparent_cursor=0;GrDestroyGC(gc);
+    if (fixed_font) GrDestroyFont(fixed_font);
+    fixed_font=active_font=0;
+    GrClose();
+    win = 0; period=0;display_open=0;gc=0;held_valid=0;
+}
+
+/* Draw into the currently selected target, offsetting only window clients. */
+static GR_DRAW_ID shape_target(int mem) { return mem?bitmap:win; }
+static GR_COLOR gdi_rgb(unsigned long cref)
+{
+    return GR_RGB(cref&255u,(cref>>8)&255u,(cref>>16)&255u);
+}
+static void line_pixels(int mem,int x,int y,int tx,int ty,unsigned long pc)
+{
+    int ox=mem?0:2,oy=mem?0:22;
+    GR_DRAW_ID target=shape_target(mem);
+    int dx=tx>x?tx-x:x-tx,dy=ty>y?ty-y:y-ty;
+    int sx=x<tx?1:-1,sy=y<ty?1:-1,err=dx-dy,e2,from;
+    GR_POINT pt[32];
+    unsigned count=0;
+    if (!dx&&!dy) return;
+    color(gdi_rgb(pc));
+    /* Exact start-inclusive/end-exclusive horizontal and vertical spans. */
+    if (!dy) {
+        from=x<tx?x:tx+1;
+        GrFillRect(target,gc,ox+from,oy+y,dx,1);
+        return;
+    }
+    if (!dx) {
+        from=y<ty?y:ty+1;
+        GrFillRect(target,gc,ox+x,oy+from,1,dy);
+        return;
+    }
+    /* The archived server includes diagonal endpoints despite its flag.
+     * Draw ordinary integer line samples in bounded batches instead of
+     * drawing an endpoint and trying to undo it. */
+    while (x!=tx || y!=ty) {
+        pt[count].x=ox+x;pt[count].y=oy+y;
+        if (++count==32u) { GrPoints(target,gc,count,pt);count=0; }
+        e2=2*err;
+        if (e2 > -dy) { err-=dy;x+=sx; }
+        if (e2 < dx) { err+=dx;y+=sy; }
+    }
+    if (count) GrPoints(target,gc,count,pt);
+    return;
+}
+/* The tested VGA device and its compatible pixmaps use 16-color
+ * palette indices. XOR with the palette's white index is all-plane NOT.
+ * Restore COPY after each operation; the shared Nano-X GC cannot leak ROP2
+ * between logical memory/screen DCs or into text, paint, and SRCCOPY. */
+int w32_gdi_xor_supported(void) { return screen_colors==16uL; }
+void w32_gdi_line(int mem,int x,int y,int tx,int ty,unsigned long pc,int xormode)
+{
+    if(xormode)GrSetGCMode(gc,GR_MODE_XOR);
+    line_pixels(mem,x,y,tx,ty,pc);
+    if(xormode)GrSetGCMode(gc,GR_MODE_COPY);
+}
+void w32_gdi_patblt(int mem,int x,int y,int w,int h,unsigned long cref,int xormode)
+{
+    if(xormode)GrSetGCMode(gc,GR_MODE_XOR);
+    color(gdi_rgb(cref));
+    GrFillRect(shape_target(mem),gc,x+(mem?0:2),y+(mem?0:22),w,h);
+    if(xormode)GrSetGCMode(gc,GR_MODE_COPY);
+}
+void w32_gdi_rect(int mem,int l,int t,int r,int b,int pen,unsigned long pc,
+                  int brush,unsigned long bc)
+{
+    int ox=mem?0:2, oy=mem?0:22;
+    GR_DRAW_ID target=shape_target(mem);
+    if (brush) {
+        color(gdi_rgb(bc));
+        GrFillRect(target,gc,l+ox,t+oy,r-l,b-t);
+    }
+    if (pen) {
+        color(gdi_rgb(pc));
+        GrRect(target,gc,l+ox,t+oy,r-l,b-t);
+    }
+}
+
+/* Pixel-center ellipse within right/bottom-exclusive bounds, for both even
+ * and odd boxes. A one-pixel outline is the interior side of its boundary.
+ * Caller bounds width/height at 128, keeping 32-bit products safe. */
+void w32_gdi_ellipse(int mem,int l,int t,int r,int b,int pen,unsigned long pc,
+                     int brush,unsigned long bc)
+{
+    unsigned w=(unsigned)(r-l),h=(unsigned)(b-t),x,y,left[128];
+    unsigned long ww2=(unsigned long)w*w,hh2=(unsigned long)h*h,area=ww2*hh2;
+    unsigned long yy,xx,limit;
+    int ox=mem?0:2,oy=mem?0:22;
+    GR_DRAW_ID target=shape_target(mem);
+    unsigned edge,interior,edge0,edge1;
+    if (!pen&&!brush) return;
+    for (y=0;y<h;++y) {
+        int dy=2*(int)y+1-(int)h;
+        yy=(unsigned long)(dy*dy)*ww2;
+        limit=area-yy;
+        for (x=0;x<(w+1u)/2u;++x) {
+            int dx=2*(int)x+1-(int)w;
+            xx=(unsigned long)(dx*dx)*hh2;
+            if (xx<=limit) break;
+        }
+        left[y]=x; /* x == ceil(w/2) means empty row */
+    }
+    if (brush) {
+        color(gdi_rgb(bc));
+        for(y=0;y<h;++y) if(left[y]<(w+1u)/2u)
+            GrFillRect(target,gc,l+ox+left[y],t+oy+y,w-2u*left[y],1);
+    }
+    if (pen) {
+        color(gdi_rgb(pc));
+        for (y=0;y<h;++y) {
+            edge=left[y];
+            if (edge>=(w+1u)/2u) continue;
+            interior=edge+1;
+            edge0=(y?left[y-1]:(w+1u)/2u);
+            edge1=(y+1<h?left[y+1]:(w+1u)/2u);
+            if (edge0>interior) interior=edge0;
+            if (edge1>interior) interior=edge1;
+            if (2u*interior>=w) {
+                GrFillRect(target,gc,l+ox+edge,t+oy+y,w-2u*edge,1);
+            } else {
+                GrFillRect(target,gc,l+ox+edge,t+oy+y,interior-edge,1);
+                GrFillRect(target,gc,l+ox+w-interior,t+oy+y,interior-edge,1);
+            }
+        }
+    }
+}
+
+/* Use the server's actual built-in fixed raster font, not a fabricated
+ * width or an approximation of the Windows System font glyph artwork. */
+static int load_metrics(int fixed)
+{
+    GR_FONT_INFO info;
+    struct w32_text_metrics *m=&font_metrics[fixed!=0];
+    unsigned i,total=0;
+    if (m->height) return 1;
+    if (fixed && !fixed_font) {
+        fixed_font=GrCreateFontEx(GR_FONT_SYSTEM_FIXED,0,0,NULL);
+        if (!fixed_font) return 0;
+    }
+    memset(&info,0,sizeof info);
+    GrGetFontInfo(fixed?fixed_font:0,&info);
+    if (info.height<=0 || info.height>64 || info.maxwidth<=0 ||
+        info.maxwidth>64 || info.baseline<0 || info.baseline>info.height ||
+        (fixed&&!info.fixed)) return 0;
+    m->height=(unsigned)info.height;m->ascent=(unsigned)info.baseline;
+    m->leading=info.linespacing>info.height?(unsigned)(info.linespacing-info.height):0;
+    m->maximum=(unsigned)info.maxwidth;m->fixed=info.fixed!=0;
+    if (m->fixed)m->average=m->maximum;
+    else {
+        for(i=32;i<=126;++i) total+=info.widths[i];
+        m->average=(total+47u)/95u;
+        if (!m->average)m->average=m->maximum;
+    }
+    return 1;
+}
+int w32_gdi_font(int fixed)
+{
+    GR_FONT_ID next=0;
+    if (fixed) {
+        if (!load_metrics(1)) return 0;
+        next=fixed_font;
+    }
+    if (active_font!=next) { GrSetGCFont(gc,next);active_font=next; }
+    return 1;
+}
+int w32_gdi_text_metrics(int fixed,struct w32_text_metrics *m)
+{
+    if (!load_metrics(fixed)) return 0;
+    *m=font_metrics[fixed!=0];return 1;
+}
+int w32_gdi_text_size(int fixed,char *s,unsigned n,unsigned *w,unsigned *h)
+{
+    GR_SIZE tw,th,base;
+    if (!w32_gdi_font(fixed)) return 0;
+    if (fixed) {
+        *w=font_metrics[1].maximum*n;*h=font_metrics[1].height;
+        return 1;
+    }
+    GrGetGCTextSize(gc,s,n,GR_TFASCII,&tw,&th,&base);
+    if (tw<0||th<=0) return 0;
+    *w=(unsigned)tw;*h=(unsigned)th;return 1;
+}
+int w32_gdi_text(int mem,int fixed,int x,int y,char *s,unsigned n,
+                 unsigned long fg,unsigned long bg,int opaque)
+{
+    GR_DRAW_ID target=shape_target(mem);
+    int ox=mem?0:2,oy=mem?0:22;
+    if (!w32_gdi_font(fixed)) return 0;
+    if (opaque && fixed) {
+        /* Opaque fixed text fills the complete measured character cells,
+         * including whitespace, prior to transparent glyph rendering. */
+        color(gdi_rgb(bg));
+        GrFillRect(target,gc,x+ox,y+oy,n*font_metrics[1].maximum,font_metrics[1].height);
+        opaque=0;
+    }
+    if (opaque && (!text_bg_valid || bg!=text_bg)) {
+        GrSetGCBackground(gc,gdi_rgb(bg));text_bg=bg;text_bg_valid=1;
+    }
+    use_background(opaque);
+    color(gdi_rgb(fg));
+    GrText(target,gc,x+ox,y+oy,s,n,GR_TFASCII|GR_TFTOP);
+    return 1;
+}
+unsigned long w32_gdi_caps(unsigned index)
+{
+    if (index==8)return (unsigned)screen_width; /* HORZRES */
+    if (index==10)return (unsigned)screen_height; /* VERTRES */
+    if (index==24)return screen_colors; /* NUMCOLORS */
+    return 0;
+}
+
+/* ALTERNATE (even/odd) polygon fill at pixel centers. Scanline y+1/2 never
+ * coincides with a vertex; horizontal edges do not contribute a crossing.
+ * The caller has already validated bounded, in-drawable points and n<=32. */
+static unsigned polygon_crossings(const struct w32_point *p,unsigned n,int y,int *cross)
+{
+    unsigned i,j,count=0,k;
+    int x,ax,ay,bx,by;
+    long den,num,dy;
+    for(i=0,j=n-1;i<n;j=i++) {
+        ay=p[j].y;by=p[i].y;
+        if (ay==by)continue;
+        if(ay<by){ax=p[j].x;bx=p[i].x;}
+        else {ay=p[i].y;by=p[j].y;ax=p[i].x;bx=p[j].x;}
+        if(y<ay||y>=by)continue;
+        dy=(long)by-ay;
+        den=2L*dy;
+        /* ceil(crossing - 1/2) is the first pixel center on/right of it. */
+        num=2L*ax*dy+(2L*(y-ay)+1L)*(bx-ax)-dy;
+        x=(int)(num>0?(num+den-1)/den:num/den);
+        k=count++;
+        while(k&&cross[k-1]>x){cross[k]=cross[k-1];--k;}
+        cross[k]=x;
+    }
+    return count;
+}
+void w32_gdi_polygon(int mem,const struct w32_point *p,unsigned n,int closed,
+                     int pen,unsigned long pc,int brush,unsigned long bc)
+{
+    int lo=p[0].y,hi=p[0].y,y,offsetx=mem?0:2,offsety=mem?0:22;
+    int cross[32],previous[32],begin=0;
+    unsigned i,count,old=0;
+    GR_DRAW_ID target=shape_target(mem);
+    if(closed&&brush) {
+        for(i=1;i<n;++i){if(p[i].y<lo)lo=p[i].y;if(p[i].y>hi)hi=p[i].y;}
+        color(gdi_rgb(bc));
+        for(y=lo;y<=hi;++y) {
+            count=y==hi?0:polygon_crossings(p,n,y,cross);
+            if(count==old && (!count||!memcmp(cross,previous,count*sizeof cross[0])))
+                continue;
+            /* Equal adjacent rows become a single rectangle per span. */
+            for(i=0;i+1<old;i+=2) if(previous[i+1]>previous[i])
+                GrFillRect(target,gc,offsetx+previous[i],offsety+begin,
+                           previous[i+1]-previous[i],y-begin);
+            old=count;begin=y;
+            if(count)memcpy(previous,cross,count*sizeof cross[0]);
+        }
+    }
+    /* Each shared vertex is the next edge's included start. For open
+     * polylines the final endpoint remains excluded, and no fill is drawn. */
+    if(pen) {
+        for(i=1;i<n;++i)w32_gdi_line(mem,p[i-1].x,p[i-1].y,p[i].x,p[i].y,pc,0);
+        if(closed)w32_gdi_line(mem,p[n-1].x,p[n-1].y,p[0].x,p[0].y,pc,0);
+    }
+}
+
+unsigned long w32_gdi_pixel(int mem,int x,int y,unsigned long cref)
+{
+    unsigned i;
+    if(screen_colors!=16uL)return 0xffffffffuL;
+    if(!palette_valid) {
+        GR_PALETTE p;
+        memset(&p,0,sizeof p);
+        GrGetSystemPalette(&p);
+        if(p.count!=16)return 0xffffffffuL;
+        for(i=0;i<16;++i)palette_rgb[i]=(unsigned long)p.palette[i].r|
+            ((unsigned long)p.palette[i].g<<8)|((unsigned long)p.palette[i].b<<16);
+        palette_valid=1;
+    }
+    if(!pixel_valid||pixel_request!=cref) {
+        GrFindColor(gdi_rgb(cref),&last_pixel);
+        if(last_pixel>=16u)return 0xffffffffuL;
+        pixel_result=palette_rgb[last_pixel];pixel_request=cref;pixel_valid=1;
+    }
+    GrSetGCForegroundPixelVal(gc,last_pixel);
+    GrPoint(shape_target(mem),gc,x+(mem?0:2),y+(mem?0:22));
+    return pixel_result;
+}

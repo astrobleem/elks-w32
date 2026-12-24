@@ -1,0 +1,7 @@
+*.o
+*.exe
+/w32
+/w32elks
+/w32wide
+/w32wide-alloc
+__pycache__/

@@ -1,1 +1,70 @@
-# elks-w32
+# W32 for ELKS (experimental)
+
+W32 is a small compatibility experiment for running **selected 32-bit Windows PE executables** inside ELKS on a 386-class or newer PC. It interprets a restricted subset of i386 instructions and translates a small subset of Win32 calls into ordinary ELKS and Nano-X operations.
+
+It is not a native Win32 kernel, Wine replacement, Windows installation, or general-purpose Windows application runner. Windows itself is not included.
+
+![Paddle Rally running through W32 in protected-mode ELKS](rally.png)
+
+*Actual 640×480 VGA output from the original PE32 Paddle Rally sample in an emulated 486 ELKS system.*
+
+## Try it
+
+The preview is source-only. Use a working protected-mode ELKS system with a compatible Nano-X server and client library. The current combined ELKS runner has been exercised in a 4 MiB 486 emulator with 640×480, 16-color VGA; no physical 386 qualification is claimed.
+
+Build the original sample programs on a development machine with GNU C and binutils containing i386 PE linker support:
+
+```sh
+make fixtures
+```
+
+Build the ELKS runner with the IA16 GNU toolchain, built ELKS libc and a matching Nano-X medium-model client library. This script expects the normal ELKS source/build layout and Nano-X build tree containing `src/include` and `libnano-X-medium.a`.
+
+```sh
+./build-elks.sh /path/to/elks /path/to/nanox w32elks
+```
+
+Set `IA16_CC` to the compiler path if `ia16-elf-gcc` is not on your PATH. Use the Nano-X server and client library from the same build; W32 does not bundle a server.
+
+Copy the resulting `w32elks` into `/bin/w32` in your ELKS installation and put the sample executables in `/root`. Boot ELKS and configure the Nano-X server for your system. For example, on the tested VGA setup with Nano-X installed at `/bin/nano-x`:
+
+```sh
+export MODE=HWVGA
+export NXSERVER=/bin/nano-x
+export NXPERSIST=0
+w32 /root/arith.exe
+w32 /root/msgbox.exe
+w32 /root/window.exe
+w32 /root/rally.exe
+```
+
+The arithmetic sample deliberately exits with status 37. Press Enter to dismiss the message box. In the window sample, press a key to repaint and Esc to close. Paddle Rally is a tiny original game: Space serves, A and L move the paddle, and Esc exits. These are examples of the supported subset, not compatibility promises for unrelated Windows programs.
+
+The development-only host runner can validate original sample admission and interpreter behavior without Nano-X:
+
+```sh
+make check
+make wide-check
+./w32wide wide.exe
+```
+
+The last program deliberately exits with status 93 after testing a large interpreted image. Python 3 is only used by the developer build/check tooling and malformed-fixture generation; the ELKS runner does not require Python.
+
+## What works in this preview
+
+- Checked i386 PE32 section mapping at the declared virtual image base, bounded guest memory, known-name import resolution, and a limited instruction interpreter. The alternate wide ELKS runner uses ordinary process-owned far memory, with a 512 KiB image backing cap.
+- Limited preferred-base relocation metadata validation; no actual rebasing.
+- Basic window creation, painting, timers, keyboard press/ASCII character messages, and normal mouse-driven window closing through Nano-X.
+- Limited GDI brushes, pens, text, geometric shapes, bitmaps, raster operations, and common device contexts.
+- Initial command-line and startup-info APIs, a small movable local-memory subset, and bounded ASCII string resources.
+
+The protected-mode ELKS prototype has executed an independently generated 460,467-byte mapped console image, independent GUI and cross-bank buffer fixtures, and basic GDI and input examples. It rejects unknown instructions or imports rather than pretending they succeeded.
+
+## What does not work yet
+
+- Many Win32 APIs and instruction forms, modern or large applications, DLL loading, general Windows multitasking or Windows system components.
+- Real Win95 Notepad and other stock Windows applications are not currently supported. Old bound-import formats, menus, edit controls, multiple windows, and numerous APIs remain incomplete.
+- Actual key-up delivery is not qualified with the tested Nano-X keyboard backend. General game controls are therefore incomplete.
+- Other video modes, sound, networking, physical hardware, and release packaging are not qualified.
+
+Treat W32 as a compatibility experiment intended for known test executables. It is not a security sandbox for untrusted software.

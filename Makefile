@@ -1,0 +1,191 @@
+CC ?= cc
+LD ?= ld
+CFLAGS ?= -Os -Wall -Wextra -Werror
+I386 = -m32 -march=i386 -Os -ffreestanding -fno-pic -fno-pie -fno-ident -fno-omit-frame-pointer -fno-asynchronous-unwind-tables -fno-stack-protector -mpreferred-stack-boundary=2
+PEFLAGS = --image-base 0x400000 --section-alignment 4096 --file-alignment 512 --disable-dynamicbase --disable-reloc-section --no-insert-timestamp --strip-all -e entry
+all: w32 arith.exe msgbox.exe window.exe rally.exe blit.exe geom.exe text.exe poly.exe rop.exe dc.exe events.exe mono.exe state.exe close.exe
+w32: w32.c
+	$(CC) $(CFLAGS) -o $@ $<
+arith.o: arith.c
+	$(CC) $(I386) -c -o $@ $<
+imports.o: imports.S
+	$(CC) -m32 -c -o $@ $<
+arith.exe: arith.o imports.o
+	$(LD) -mi386pe $(PEFLAGS) --subsystem console -o $@ $^
+arith2.o: arith.c
+	$(CC) $(I386) -DINPUT=19 -c -o $@ $<
+arith2.exe: arith2.o imports.o
+	$(LD) -mi386pe $(PEFLAGS) --subsystem console --section-start=.bss=0x424000 -o $@ $^
+fixtures: all arith2.exe wide.exe widebss.exe widebounds.exe wideevents.exe startup.exe badout.exe badcall.exe badframe.exe heap.exe heapsize.exe heapfree.exe heaphndl.exe resource.exe resedge.exe reslen.exe resout.exe prefbase.exe reltype.exe relblock.exe reltarg.exe relstrip.exe
+check: all arith2.exe
+	python3 check.py
+clean:
+	rm -f arith.o arith2.o imports.o arith.exe arith2.exe w32 msgbox.o gui-imports.o msgbox.exe window.o window-imports.o window.exe rally.o rally-imports.o rally.exe blit.o blit-imports.o blit.exe geom.o geom-imports.o geom.exe text.o text-imports.o text.exe poly.o poly-imports.o poly.exe rop.o rop-imports.o rop.exe dc.o dc-imports.o dc.exe events.o events-imports.o events.exe mono.o mono-imports.o mono.exe state.o state-imports.o state.exe close.o close-imports.o close.exe w32wide wide.o widebss.o wide-entry.o wide.exe widebss.exe w32wide-alloc wide-bounds.o widebounds.exe wideevents.o wideevents.exe startup.o startup.exe badout.o badout.exe badcall.o badcall.exe badframe.o badframe.exe heap.o heap.exe heapsize.o heapsize.exe heapfree.o heapfree.exe heaphndl.o heaphndl.exe resource.o resource.exe resedge.o resedge.exe reslen.o reslen.exe resout.o resout.exe prefbase.o prefbase.exe reltype.exe relblock.exe reltarg.exe relstrip.exe
+.PHONY: all fixtures check clean
+msgbox.o: msgbox.c
+	$(CC) $(I386) -c -o $@ $<
+gui-imports.o: gui-imports.S
+	$(CC) -m32 -c -o $@ $<
+msgbox.exe: msgbox.o gui-imports.o
+	$(LD) -mi386pe $(PEFLAGS) --subsystem windows -o $@ $^
+window.o: window.c
+	$(CC) $(I386) -c -o $@ $<
+window-imports.o: window-imports.S
+	$(CC) -m32 -c -o $@ $<
+window.exe: window.o window-imports.o
+	$(LD) -mi386pe $(PEFLAGS) --subsystem windows -o $@ $^
+rally.o: rally.c
+	$(CC) $(I386) -c -o $@ $<
+rally-imports.o: rally-imports.S
+	$(CC) -m32 -c -o $@ $<
+rally.exe: rally.o rally-imports.o
+	$(LD) -mi386pe $(PEFLAGS) --subsystem windows -o $@ $^
+blit.o: blit.c
+	$(CC) $(I386) -c -o $@ $<
+blit-imports.o: blit-imports.S
+	$(CC) -m32 -c -o $@ $<
+blit.exe: blit.o blit-imports.o
+	$(LD) -mi386pe $(PEFLAGS) --subsystem windows -o $@ $^
+geom.o: geom.c
+	$(CC) $(I386) -c -o $@ $<
+geom-imports.o: geom-imports.S
+	$(CC) -m32 -c -o $@ $<
+geom.exe: geom.o geom-imports.o
+	$(LD) -mi386pe $(PEFLAGS) --subsystem windows -o $@ $^
+text.o: text.c
+	$(CC) $(I386) -c -o $@ $<
+text-imports.o: text-imports.S
+	$(CC) -m32 -c -o $@ $<
+text.exe: text.o text-imports.o
+	$(LD) -mi386pe $(PEFLAGS) --subsystem windows -o $@ $^
+poly.o: poly.c
+	$(CC) $(I386) -c -o $@ $<
+poly-imports.o: poly-imports.S
+	$(CC) -m32 -c -o $@ $<
+poly.exe: poly.o poly-imports.o
+	$(LD) -mi386pe $(PEFLAGS) --subsystem windows -o $@ $^
+rop.o: rop.c
+	$(CC) $(I386) -c -o $@ $<
+rop-imports.o: rop-imports.S
+	$(CC) -m32 -c -o $@ $<
+rop.exe: rop.o rop-imports.o
+	$(LD) -mi386pe $(PEFLAGS) --subsystem windows -o $@ $^
+dc.o: dc.c win32.h
+	$(CC) $(I386) -c -o $@ $<
+dc-imports.o: dc-imports.S
+	$(CC) -m32 -c -o $@ $<
+dc.exe: dc.o dc-imports.o
+	$(LD) -mi386pe $(PEFLAGS) --subsystem windows -o $@ $^
+events.o: events.c win32.h
+	$(CC) $(I386) -c -o $@ $<
+events-imports.o: events-imports.S
+	$(CC) -m32 -c -o $@ $<
+events.exe: events.o events-imports.o
+	$(LD) -mi386pe $(PEFLAGS) --subsystem windows -o $@ $^
+mono.o: mono.c win32.h
+	$(CC) $(I386) -c -o $@ $<
+mono-imports.o: mono-imports.S
+	$(CC) -m32 -c -o $@ $<
+mono.exe: mono.o mono-imports.o
+	$(LD) -mi386pe $(PEFLAGS) --subsystem windows -o $@ $^
+state.o: state.c win32.h
+	$(CC) $(I386) -c -o $@ $<
+state-imports.o: state-imports.S
+	$(CC) -m32 -c -o $@ $<
+state.exe: state.o state-imports.o
+	$(LD) -mi386pe $(PEFLAGS) --subsystem windows -o $@ $^
+close.o: close.c win32.h
+	$(CC) $(I386) -c -o $@ $<
+close-imports.o: close-imports.S
+	$(CC) -m32 -c -o $@ $<
+close.exe: close.o close-imports.o
+	$(LD) -mi386pe $(PEFLAGS) --subsystem windows -o $@ $^
+# Deliberately host-only wide mapping experiment; native w32 is unchanged.
+w32wide: w32.c
+	$(CC) $(CFLAGS) -DW32_HOST_WIDE -o $@ $<
+wide.o: wide.c
+	$(CC) $(I386) -c -o $@ $<
+widebss.o: wide.c
+	$(CC) $(I386) -DWIDE_BSS=260000 -c -o $@ $<
+wide-entry.o: wide-entry.S
+	$(CC) -m32 -c -o $@ $<
+wide.exe: wide-entry.o wide.o imports.o
+	$(LD) -mi386pe $(PEFLAGS) --subsystem console -o $@ $^
+widebss.exe: wide-entry.o widebss.o imports.o
+	$(LD) -mi386pe $(PEFLAGS) --subsystem console -o $@ $^
+wide-check: w32 w32wide w32wide-alloc wide.exe widebss.exe arith.exe arith2.exe
+	python3 check-wide.py
+	python3 check-wide.py ./w32wide-alloc
+.PHONY: wide-check
+# Explicit application allocation accounting for environments where native
+# LeakSanitizer tracing cannot run.
+w32wide-alloc: w32.c wide-alloc-check.c
+	$(CC) $(CFLAGS) -DW32_HOST_WIDE -Wl,--wrap=calloc -Wl,--wrap=free -o $@ $^
+wide-bounds.o: wide-bounds.S
+	$(CC) -m32 -c -o $@ $<
+widebounds.exe: wide-bounds.o imports.o
+	$(LD) -mi386pe $(PEFLAGS) --subsystem console -o $@ $^
+wideevents.o: events.c win32.h
+	$(CC) $(I386) -DWIDE_EVENT_BUFFERS -c -o $@ $<
+wideevents.exe: wideevents.o events-imports.o
+	$(LD) -mi386pe $(PEFLAGS) --subsystem windows -o $@ $^
+startup.o: startup.S
+	$(CC) -m32 -c -o $@ $<
+badout.o: startup.S
+	$(CC) -m32 -DBAD_OUTPUT -c -o $@ $<
+badcall.o: startup.S
+	$(CC) -m32 -DBAD_INDIRECT -c -o $@ $<
+badframe.o: startup.S
+	$(CC) -m32 -DBAD_FRAME -c -o $@ $<
+startup.exe: startup.o
+	$(LD) -mi386pe $(PEFLAGS) --subsystem console -o $@ $^
+badout.exe: badout.o
+	$(LD) -mi386pe $(PEFLAGS) --subsystem console -o $@ $^
+badcall.exe: badcall.o
+	$(LD) -mi386pe $(PEFLAGS) --subsystem console -o $@ $^
+badframe.exe: badframe.o
+	$(LD) -mi386pe $(PEFLAGS) --subsystem console -o $@ $^
+heap.o: heap.S
+	$(CC) -m32 -c -o $@ $<
+heapsize.o: heap.S
+	$(CC) -m32 -DBAD_HEAP_SHRINK -c -o $@ $<
+heapfree.o: heap.S
+	$(CC) -m32 -DBAD_HEAP_FREE -c -o $@ $<
+heaphndl.o: heap.S
+	$(CC) -m32 -DBAD_HEAP_HANDLE -c -o $@ $<
+heap.exe: heap.o
+	$(LD) -mi386pe $(PEFLAGS) --subsystem console -o $@ $^
+heapsize.exe: heapsize.o
+	$(LD) -mi386pe $(PEFLAGS) --subsystem console -o $@ $^
+heapfree.exe: heapfree.o
+	$(LD) -mi386pe $(PEFLAGS) --subsystem console -o $@ $^
+heaphndl.exe: heaphndl.o
+	$(LD) -mi386pe $(PEFLAGS) --subsystem console -o $@ $^
+resource.o: resource.S
+	$(CC) -m32 -c -o $@ $<
+resedge.o: resource.S
+	$(CC) -m32 -DBAD_RESOURCE_EDGE -c -o $@ $<
+reslen.o: resource.S
+	$(CC) -m32 -DBAD_RESOURCE_LENGTH -c -o $@ $<
+resout.o: resource.S
+	$(CC) -m32 -DBAD_RESOURCE_OUT -c -o $@ $<
+resource.exe: resource.o
+	$(LD) -mi386pe $(PEFLAGS) --subsystem console -o $@ $^
+resedge.exe: resedge.o
+	$(LD) -mi386pe $(PEFLAGS) --subsystem console -o $@ $^
+reslen.exe: reslen.o
+	$(LD) -mi386pe $(PEFLAGS) --subsystem console -o $@ $^
+resout.exe: resout.o
+	$(LD) -mi386pe $(PEFLAGS) --subsystem console -o $@ $^
+prefbase.o: prefbase.S
+	$(CC) -m32 -c -o $@ $<
+prefbase.exe: prefbase.o
+	$(LD) -mi386pe $(filter-out --image-base 0x400000 --disable-reloc-section,$(PEFLAGS)) --image-base 0x600000 --enable-reloc-section --section-start=.data=0x602000 --subsystem console -o $@ $^
+reltype.exe: prefbase.exe reloc-fixture.py
+	python3 reloc-fixture.py $@ type
+relblock.exe: prefbase.exe reloc-fixture.py
+	python3 reloc-fixture.py $@ block
+reltarg.exe: prefbase.exe reloc-fixture.py
+	python3 reloc-fixture.py $@ target
+relstrip.exe: prefbase.exe reloc-fixture.py
+	python3 reloc-fixture.py $@ stripped
