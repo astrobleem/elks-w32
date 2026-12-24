@@ -42,10 +42,11 @@ The arithmetic sample deliberately exits with status 37. Press Enter to dismiss 
 
 ### Menus and text entry
 
-The original PE32 `menu.exe`, `edit.exe`, `editlong.exe`, `editmenu.exe` and `editmsg.exe` examples exercise resource-based menu bars, mouse selection and a bounded multiline EDIT child control. The menu example shows checkmarks, disabled commands and separators. The edit examples exercise typing, Backspace, Return, Home/End, arrow movement and caret scrolling. `editmsg.exe` additionally checks synchronous text and line queries through `SendMessageA`; press End, B, Down, then Esc for its input witness. These are compatibility witnesses with intentional input sequences, not general-purpose editors.
+The original PE32 `menu.exe`, `edit.exe`, `editlong.exe`, `editmenu.exe`, `editmsg.exe` and `editsel.exe` examples exercise resource-based menu bars, mouse selection and a bounded multiline EDIT child control. The menu example shows checkmarks, disabled commands and separators. The edit examples exercise typing, Backspace, Return, Home/End, arrow movement and caret scrolling. `editmsg.exe` additionally checks synchronous text and line queries through `SendMessageA`; press End, B, Down, then Esc for its input witness. `editsel.exe` demonstrates selection and replacement; press X, F1, F5, F11, F1, Left, then Esc. These are compatibility witnesses with intentional input sequences, not general-purpose editors.
 
 ![Original PE32 menu example](menu.png)
 ![Original PE32 multiline EDIT and menu example](edit.png)
+![Original PE32 reverse multiline selection example](selection.png)
 
 *Actual VGA framebuffer captures from the current stock protected-mode ELKS run; the application creates and draws its own window through W32.*
 
@@ -71,14 +72,14 @@ The last program deliberately exits with status 93 after testing a large interpr
 - Initial command-line and startup-info APIs, a small movable local-memory subset, and bounded ASCII string resources.
 - One owned menu bar loaded from a standard numeric `RT_MENU` resource, with one level of dropdowns, mouse selection, checked/disabled state and menu commands.
 - One owned ASCII multiline EDIT child (up to 255 characters) with text APIs, keyboard editing, caret and focus, notifications, scrolling and menu-focus restoration.
-- Restricted synchronous `SendMessageA` for that EDIT control: text get/set/length, line count/index/length/copy, line-from-character and modified-state get/set. No general message dispatch outside the owned control.
+- Restricted synchronous `SendMessageA` for that EDIT control: text get/set/length, line count/index/length/copy, line-from-character and modified-state get/set. Selection get/set uses bounded character indices, and non-undoable selection replacement sends normal update/change notifications. Selected text is highlighted while the EDIT owns focus. No general message dispatch outside the owned control.
 
 The protected-mode ELKS prototype has executed an independently generated 460,467-byte mapped console image, independent GUI and cross-bank buffer fixtures, and basic GDI and input examples. It rejects unknown instructions or imports rather than pretending they succeeded.
 
 ## What does not work yet
 
 - Many Win32 APIs and instruction forms, modern or large applications, DLL loading, general Windows multitasking or Windows system components.
-- Real Win95 Notepad and other stock Windows applications are not currently supported. General multi-window/control support, nested menus, full edit behavior, DLL loading and many additional APIs remain incomplete.
+- Real Win95 Notepad and other stock Windows applications are not currently supported. General multi-window/control support, nested menus, word wrap, drag selection, undoable replacement, DLL loading and many additional APIs remain incomplete. The tested keyboard backend does not report Shift, so Shift-selection is not qualified on it.
 - The runner translates key-up events if the server supplies them, but the tested keyboard backend does not report releases. On that backend, Insert, Page Up/Down, Delete and F12 are not reliably distinguishable; W32 does not guess the missing key state. General game controls are therefore incomplete.
 - Other video modes, sound, networking, physical hardware, and release packaging are not qualified.
 

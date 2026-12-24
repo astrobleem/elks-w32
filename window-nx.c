@@ -319,7 +319,7 @@ static void edit_click(int x,int y)
     }
     end=start;
     while(end<active_edit->len&&active_edit->text[end]!='\r')++end;
-    active_edit->caret=start+(col<end-start?col:end-start);
+    active_edit->anchor=active_edit->caret=start+(col<end-start?col:end-start);
 }
 int w32_window_set_focus(unsigned wanted)
 {
@@ -332,7 +332,7 @@ int w32_window_set_focus(unsigned wanted)
 }
 void w32_edit_redraw(void)
 {
-    unsigned i,cr=0,cc=0,row=0,start=0,end,n,focused;
+    unsigned i,cr=0,cc=0,row=0,start=0,end,n,focused,sel_lo,sel_hi,lo,hi,first,last;
     int x,y;
     if(!edit_window||!active_edit)return;
     /* Derive logical line and column from canonical CRLF text. */
@@ -348,18 +348,36 @@ void w32_edit_redraw(void)
     use_background(0);
     color(WHITE);GrFillRect(edit_window,gc,0,0,active_edit->width,active_edit->height);
     color(BLACK);GrRect(edit_window,gc,0,0,active_edit->width,active_edit->height);
+    focused=w32_window_focus();
+    sel_lo=active_edit->anchor<active_edit->caret?active_edit->anchor:active_edit->caret;
+    sel_hi=active_edit->anchor>active_edit->caret?active_edit->anchor:active_edit->caret;
     while(start<=active_edit->len) {
         end=start;
         while(end<active_edit->len&&active_edit->text[end]!='\r')++end;
-        if(row>=edit_viewy&&row<edit_viewy+edit_rows&&end-start>edit_viewx) {
-            n=end-start-edit_viewx;if(n>edit_cols)n=edit_cols;
+        if(row>=edit_viewy&&row<edit_viewy+edit_rows) {
+            first=start+edit_viewx;last=first+edit_cols;
             y=2+(int)(row-edit_viewy)*edit_cellh;
-            GrText(edit_window,gc,3,y,active_edit->text+start+edit_viewx,n,GR_TFASCII|GR_TFTOP);
+            if(end>first) {
+                n=end-first;if(n>edit_cols)n=edit_cols;
+                color(BLACK);GrText(edit_window,gc,3,y,active_edit->text+first,n,GR_TFASCII|GR_TFTOP);
+            }
+            if(focused==EDIT_HWND&&sel_lo<sel_hi) {
+                lo=sel_lo>first?sel_lo:first;
+                hi=end+(end<active_edit->len?1u:0u);
+                if(hi>sel_hi)hi=sel_hi;
+                if(hi>last)hi=last;
+                if(hi>lo) {
+                    x=3+(int)(lo-first)*edit_cellw;
+                    color(GR_RGB(0,0,128));GrFillRect(edit_window,gc,x,y,(hi-lo)*edit_cellw,edit_cellh);
+                    if(hi>end)hi=end;
+                    if(hi>lo){color(WHITE);GrText(edit_window,gc,x,y,active_edit->text+lo,hi-lo,GR_TFASCII|GR_TFTOP);}
+                }
+            }
         }
         if(end>=active_edit->len||row+1u>=edit_viewy+edit_rows)break;
         start=end+2u;++row;
     }
-    focused=w32_window_focus();
+    color(BLACK);
     if(focused==EDIT_HWND&&cr>=edit_viewy&&cr<edit_viewy+edit_rows&&
        cc>=edit_viewx&&cc<edit_viewx+edit_cols) {
         x=3+(int)(cc-edit_viewx)*edit_cellw;

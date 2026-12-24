@@ -1262,6 +1262,27 @@ static const char *win_api(struct cpu *c, unsigned api, U32 *a)
         case 0x000eu: /* WM_GETTEXTLENGTH */
             if(a[2]||a[3])return "unsupported EDIT WM_GETTEXTLENGTH parameters";
             c->r[0]=edit.len;return 0;
+        case 0x00b0u: /* EM_GETSEL, both optional DWORD outputs */
+            l=edit_sel_start();r=edit_sel_end();
+            if((a[2]&&!wide_guest_writable(a[2],4))||(a[3]&&!wide_guest_writable(a[3],4)))
+                return "invalid EDIT EM_GETSEL output";
+            if(a[2]){w32(wire,l);GUI_COMMIT(a[2],4);}
+            if(a[3]){w32(wire,r);GUI_COMMIT(a[3],4);}
+            c->r[0]=(r<<16)|l;return 0;
+        case 0x00b1u: /* EM_SETSEL */
+            if(!edit_set_selection(a[2],a[3]))return "unsupported EDIT selection boundary";
+            w32_edit_redraw();return 0;
+        case 0x00c2u: /* EM_REPLACESEL, non-undoable subset */
+            if(a[2])return "undoable EDIT replacement unsupported";
+            if(!a[3]||!guest_ansi(a[3],(char *)wire,sizeof wire))
+                return "invalid EDIT replacement text";
+            n=(unsigned)strlen((char *)wire);
+            if(!edit_valid_text((char *)wire,n))return "unsupported EDIT replacement text";
+            pen=edit_splice((char *)wire,n);
+            if(!pen)return 0;
+            n=pen>0?EN_UPDATE:EN_MAXTEXT;
+            return start_callback(c,pen>0?CB_EDIT_UPDATE:CB_EDIT_LIMIT,
+                WM_COMMAND,((U32)n<<16)|edit.id,EDIT_HWND)?0:"cannot notify edit owner";
         case 0x00b8u: /* EM_GETMODIFY */
             if(a[2]||a[3])return "unsupported EDIT EM_GETMODIFY parameters";
             c->r[0]=edit.modified;return 0;
@@ -1593,8 +1614,8 @@ static const char *win_api(struct cpu *c, unsigned api, U32 *a)
         if(last_hwnd==EDIT_HWND) {
             c->r[0]=0;
             if(!edit_live)return "stale EDIT message";
-            if(last_msg==WM_KEYDOWN&&!last_mods) {
-                if(edit_navigation((unsigned)last_wp))w32_edit_redraw();
+            if(last_msg==WM_KEYDOWN&&!(last_mods&~4u)) {
+                if(edit_navigation((unsigned)last_wp,last_mods&4u))w32_edit_redraw();
             } else if(last_msg==WM_CHAR&&!(last_mods&(8u|16u|0x8000u))) {
                 pen=edit_char((unsigned)last_wp);
                 if(pen) {

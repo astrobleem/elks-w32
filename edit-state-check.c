@@ -16,17 +16,31 @@ int main(void)
     for(i=0;i<3;++i)assert(edit_line_number(i)==0&&edit_line_length(i)==1);
     for(i=3;i<9;++i)assert(edit_line_number(i)==1&&edit_line_length(i)==4);
     assert(edit_line_number(9)==2&&edit_line_length(9)==0&&edit_line_number(10)==UINT32_MAX&&edit_line_length(10)==0);
-    assert(edit_navigation(0x23)&&edit.caret==1&&!edit.modified);
+    assert(edit_navigation(0x23,0)&&edit.caret==1&&!edit.modified);
     assert(edit_char('b')==1&&edit.modified&&!strcmp(edit.text,"Ab\r\nBeta\r\n"));
     assert(edit_line_index(1)==4&&edit_line_count()==3);
-    edit.modified=0;assert(edit_navigation(0x28)&&edit_line_number(UINT32_MAX)==1&&
+    edit.modified=0;assert(edit_navigation(0x28,0)&&edit_line_number(UINT32_MAX)==1&&
         edit_line_index(UINT32_MAX)==4&&edit_line_length(UINT32_MAX)==4&&!edit.modified);
     assert(!edit_replace("broken\n")&&!edit.modified&&edit.len==10);
     assert(edit_replace("\r\n")&&edit_line_count()==2&&!edit_char(8)&&!edit.modified);
-    assert(edit_navigation(0x28)&&edit_char(8)==1&&!edit.len&&edit.modified&&edit_line_count()==1);
-    memset(full,'z',255);full[255]=0;assert(edit_replace(full)&&edit_navigation(0x23));
+    assert(edit_navigation(0x28,0)&&edit_char(8)==1&&!edit.len&&edit.modified&&edit_line_count()==1);
+    memset(full,'z',255);full[255]=0;assert(edit_replace(full)&&edit_navigation(0x23,0));
     assert(edit_char('a')==-1&&!edit.modified&&edit.len==255);
     assert(edit_char(8)==1&&edit.modified&&edit.len==254);
-    puts("Owned EDIT line indices, CRLF, capacity, and modified state passed");
+    assert(edit_replace("Alpha\r\nBeta")&&!edit.modified&&edit.anchor==0&&edit.caret==0);
+    assert(edit_set_selection(4,1)&&edit_sel_start()==1&&edit_sel_end()==4&&edit.caret==1);
+    assert(edit_line_length(UINT32_MAX)==2&&edit_line_number(UINT32_MAX)==0&&!edit.modified);
+    assert(edit_navigation(0x25,1)&&edit.caret==0&&edit.anchor==4&&edit_sel_end()==4);
+    assert(edit_navigation(0x27,0)&&edit.caret==4&&edit.anchor==4);
+    assert(!edit_set_selection(6,0)&&edit.caret==4&&edit.anchor==4); /* inside CRLF */
+    assert(edit_set_selection(1,9)&&edit_line_length(UINT32_MAX)==3&&edit_line_number(UINT32_MAX)==0);
+    assert(edit_set_selection(UINT32_MAX,0)&&edit.caret==9&&edit.anchor==9);
+    assert(edit_set_selection(0,UINT32_MAX)&&edit_sel_start()==0&&edit_sel_end()==11);
+    assert(edit_splice("X\r\nY",4)==1&&!strcmp(edit.text,"X\r\nY")&&edit.caret==4&&edit.anchor==4&&edit.modified);
+    assert(edit_set_selection(1,3)&&edit_char(8)==1&&!strcmp(edit.text,"XY")&&edit.caret==1&&edit.anchor==1);
+    assert(edit_set_selection(0,2)&&edit_char('z')==1&&!strcmp(edit.text,"z")&&edit.anchor==1&&edit.caret==1);
+    assert(edit_replace(full)&&edit_set_selection(1,3)&&edit_splice("abc",3)==-1&&edit.len==255&&edit.anchor==1&&edit.caret==3&&!edit.modified);
+    assert(edit_splice("ab",2)==1&&edit.len==255&&edit.anchor==3&&edit.caret==3&&edit.modified);
+    puts("Owned EDIT line indices, CRLF, bounded selection/replacement, capacity, and modified state passed");
     return 0;
 }
