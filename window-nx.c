@@ -336,6 +336,22 @@ int w32_window_foreground(void)
        !own.mapped||!own.realized||GrGetFocus()!=wanted)return 0;
     w32_edit_redraw();return 1;
 }
+/* GetScreenInfo includes the live server mouse hotspot (xpos/ypos).
+   Query it, rather than guessing from the last delivered event. Only an
+   active owned window/control may observe the isolated guest's position. */
+int w32_window_cursor_position(int *x,int *y)
+{
+    GR_WINDOW_ID focus;
+    GR_SCREEN_INFO si;
+    if(!win||popup_window||pending_popup>=0)return 0;
+    focus=GrGetFocus();
+    if(focus!=win&&(!edit_window||focus!=edit_window||!active_edit||!active_edit->enabled))return 0;
+    si.cols=si.rows=0;si.xpos=si.ypos=-1;
+    GrGetScreenInfo(&si);
+    if(si.cols!=screen_width||si.rows!=screen_height||
+       si.xpos<0||si.ypos<0||si.xpos>=si.cols||si.ypos>=si.rows)return 0;
+    *x=si.xpos;*y=si.ypos;return 1;
+}
 /* Use actual Nano-X parent-relative geometry, not the caller's requested
    x/y alone. The runtime's own frame/menu and EDIT border define client
    origins. No unrelated drawable IDs are accepted or enumerated. */

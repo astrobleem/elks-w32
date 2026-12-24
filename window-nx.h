@@ -10,6 +10,7 @@ struct w32_icon;
 void w32_window_set_icon(const struct w32_icon *icon);
 int w32_window_cursor_kind(unsigned kind);
 int w32_window_foreground(void);
+int w32_window_cursor_position(int *x,int *y);
 void w32_window_close_enabled(unsigned enabled);
 struct w32_geometry {
     unsigned x,y,width,height,outer_x,outer_y,outer_width,outer_height;
