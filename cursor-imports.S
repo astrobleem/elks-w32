@@ -1,5 +1,16 @@
 /* Original WNDCLASSEXA/cursor fixture import records. */
 .text
+#ifdef WITH_ICON
+.globl InvalidateRect
+InvalidateRect:
+    jmp *iat_InvalidateRect
+.globl LoadIconA
+LoadIconA:
+    jmp *iat_LoadIconA
+.globl RegisterClassA
+RegisterClassA:
+    jmp *iat_RegisterClassA
+#endif
 .globl ExitProcess
 ExitProcess:
     jmp *iat_ExitProcess
@@ -58,6 +69,11 @@ ilt_KERNEL32:
     .long api_GetModuleHandleA - 0x400000
     .long 0
 ilt_USER32:
+#ifdef WITH_ICON
+    .long api_InvalidateRect-0x400000
+    .long api_LoadIconA-0x400000
+    .long api_RegisterClassA-0x400000
+#endif
     .long api_BeginPaint - 0x400000
     .long api_CreateWindowExA - 0x400000
     .long api_DefWindowProcA - 0x400000
@@ -81,6 +97,11 @@ iat_ExitProcess: .long api_ExitProcess - 0x400000
 iat_GetModuleHandleA: .long api_GetModuleHandleA - 0x400000
     .long 0
 iat_USER32:
+#ifdef WITH_ICON
+iat_InvalidateRect: .long api_InvalidateRect-0x400000
+iat_LoadIconA: .long api_LoadIconA-0x400000
+iat_RegisterClassA: .long api_RegisterClassA-0x400000
+#endif
 iat_BeginPaint: .long api_BeginPaint - 0x400000
 iat_CreateWindowExA: .long api_CreateWindowExA - 0x400000
 iat_DefWindowProcA: .long api_DefWindowProcA - 0x400000
@@ -99,6 +120,14 @@ iat_GDI32:
 iat_PatBlt: .long api_PatBlt - 0x400000
     .long 0
 .section .idata$6,"aw"
+#ifdef WITH_ICON
+api_InvalidateRect: .word 0
+    .asciz "InvalidateRect"
+api_LoadIconA: .word 0
+    .asciz "LoadIconA"
+api_RegisterClassA: .word 0
+    .asciz "RegisterClassA"
+#endif
 api_ExitProcess: .word 0
     .asciz "ExitProcess"
 api_GetModuleHandleA: .word 0

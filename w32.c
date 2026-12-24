@@ -77,7 +77,7 @@ enum { API_EXIT, API_MESSAGE, API_MODULE, API_REGISTER, API_CREATE,
        API_DLGSETTEXT, API_DLGGETTEXT, API_DLGSENDMESSAGE,
        API_OLDTEXTSIZE, API_TEXTCHARSET,
        API_POSTMESSAGE, API_PEEKMESSAGE,
-       API_SCREENTOCLIENT, API_CHILDFROMPOINT, API_LASTPOPUP, API_MOVEWINDOW, API_ENABLEWINDOW, API_TABTEXT, API_GETWINDOWLONG, API_SETWINDOWLONG, API_SETLASTERROR, API_LOCALTIME, API_LOPEN, API_LREAD, API_LCLOSE, API_LLSEEK, API_LCREAT, API_LWRITE, API_FINDFIRST, API_FINDCLOSE, API_FOREGROUND,
+       API_SCREENTOCLIENT, API_CHILDFROMPOINT, API_LASTPOPUP, API_MOVEWINDOW, API_ENABLEWINDOW, API_TABTEXT, API_GETWINDOWLONG, API_SETWINDOWLONG, API_SETLASTERROR, API_LOCALTIME, API_LOPEN, API_LREAD, API_LCLOSE, API_LLSEEK, API_LCREAT, API_LWRITE, API_FINDFIRST, API_FINDCLOSE, API_FOREGROUND, API_LOADICON,
 #endif
        API_CHARNEXT, API_CHARPREV, API_STRCPYN, API_STRCMPI, API_STRCAT,
        API_FILETITLE, API_DATEFORMAT, API_TIMEFORMAT, API_LOCALEINFO,
@@ -194,7 +194,8 @@ static struct api { const char *dll; const char *name; unsigned argc; U32 iat; }
     {"KERNEL32.DLL","_lwrite",3,0},
     {"KERNEL32.DLL","FindFirstFileA",2,0},
     {"KERNEL32.DLL","FindClose",1,0},
-    {"USER32.DLL","SetForegroundWindow",1,0}
+    {"USER32.DLL","SetForegroundWindow",1,0},
+    {"USER32.DLL","LoadIconA",2,0}
 #endif
     ,{"USER32.DLL","CharNextA",1,0},
     {"USER32.DLL","CharPrevA",2,0},
@@ -290,6 +291,9 @@ static U32 resource_rva,resource_size,reloc_rva,reloc_size;
 #include "wide-elks-storage.h"
 #ifdef W32_WIDE_GUI
 #include "wide-resource.h"
+#include "icon-io.h"
+int w32_icon_resource_data(U32 kind,U32 id,U32 *at,U32 *bytes){return resource_data(kind,id,at,bytes);}
+int w32_icon_resource_read(U32 relative,U8 *out,unsigned n){return resource_read(relative,out,n);}
 #include "wide-accel.h"
 #include "wide-menu.h"
 #include "wide-reloc.h"
@@ -1178,7 +1182,8 @@ static unsigned window_live, visible, destroying, paint_pending, quitting, iconi
 #ifdef W32_WIDE_GUI
 #define CURSOR_IBEAM 0x401uL
 #define CURSOR_WAIT 0x402uL
-static U32 class_cursor;
+static U32 class_cursor,class_icon;
+static int icon_known(U32 h){return !h||w32_icon_get(h)!=0;}
 static int cursor_known(U32 h)
 {
     return h==CURSOR_DEFAULT||h==CURSOR_IBEAM||h==CURSOR_WAIT;
@@ -1782,6 +1787,8 @@ static const char *win_api(struct cpu *c, unsigned api, U32 *a)
         c->r[0] = image;
         return 0;
 #ifdef W32_WIDE_GUI
+    case API_LOADICON:
+        c->r[0]=a[0]==image?w32_icon_load(a[1]):0;return 0;
     case API_LOADCURSOR:
         /* Shared basic system cursors only; no application cursor resources. */
         c->r[0]=0;
@@ -1792,16 +1799,17 @@ static const char *win_api(struct cpu *c, unsigned api, U32 *a)
         return 0;
     case API_REGISTEREX:
         /* Exact i386 WNDCLASSEXA, not a cast to WNDCLASSA. Numeric single-level class menus are supported;
-           icons, extra storage and special class styles are not supplied. */
+           only loaded numeric icons, no extra storage or special class styles. */
         p=GUI_IN(a[0],48);
         c->r[0]=0;
         if(!p||window_proc||r32(p)!=48||r32(p+4)||r32(p+12)||r32(p+16)||
-           r32(p+20)!=image||r32(p+24)||!cursor_known(r32(p+28))||
+           r32(p+20)!=image||!icon_known(r32(p+24))||!cursor_known(r32(p+28))||
            (r32(p+32)!=6&&r32(p+32)!=STOCK_BLACK_BRUSH&&r32(p+32)!=STOCK_WHITE_BRUSH)||
-           r32(p+36)>65535uL||r32(p+44)||!guest_string(r32(p+40),class_name,sizeof class_name))
+           r32(p+36)>65535uL||!icon_known(r32(p+44))||!guest_string(r32(p+40),class_name,sizeof class_name))
             return "unsupported WNDCLASSEXA";
         if(r32(p+8)<image||!CODE_CONTAINS(r32(p+8)-image))return "invalid window procedure";
         window_proc=r32(p+8);class_cursor=r32(p+28);class_menu_id=(unsigned)r32(p+36);
+        class_icon=r32(p+44)?r32(p+44):r32(p+24);
         class_background=r32(p+32)==STOCK_BLACK_BRUSH?0:0xffffffuL;
         c->r[0]=1;return 0;
 #endif
@@ -1809,7 +1817,13 @@ static const char *win_api(struct cpu *c, unsigned api, U32 *a)
         p = GUI_IN(a[0],40);
         c->r[0] = 0;
         if (!p || window_proc || r32(p) || r32(p+8) || r32(p+12) ||
-            r32(p+16)!=image || r32(p+20) || r32(p+24) || (r32(p+28)!=6 && r32(p+28)!=STOCK_BLACK_BRUSH && r32(p+28)!=STOCK_WHITE_BRUSH) ||
+            r32(p+16)!=image ||
+#ifdef W32_WIDE_GUI
+            !icon_known(r32(p+20)) ||
+#else
+            r32(p+20) ||
+#endif
+            r32(p+24) || (r32(p+28)!=6 && r32(p+28)!=STOCK_BLACK_BRUSH && r32(p+28)!=STOCK_WHITE_BRUSH) ||
 #ifdef W32_WIDE_GUI
             r32(p+32)>65535uL ||
 #else
@@ -1821,7 +1835,7 @@ static const char *win_api(struct cpu *c, unsigned api, U32 *a)
             return "invalid window procedure";
         window_proc = r32(p+4);
 #ifdef W32_WIDE_GUI
-        class_cursor=CURSOR_DEFAULT;class_menu_id=(unsigned)r32(p+32);
+        class_cursor=CURSOR_DEFAULT;class_menu_id=(unsigned)r32(p+32);class_icon=r32(p+20);
 #endif
         class_background=r32(p+28)==STOCK_BLACK_BRUSH?0:0xffffffuL;
         c->r[0] = 1;
@@ -1860,6 +1874,7 @@ static const char *win_api(struct cpu *c, unsigned api, U32 *a)
         return "CreateWindowExA: Nano-X backend unavailable";
 #endif
 #ifdef W32_WIDE_GUI
+        w32_window_set_icon(w32_icon_get(class_icon));
         if(class_menu.count&&!w32_menu_attach(&class_menu)) {
             w32_window_close();class_menu.count=0;return "class menu does not fit this window";
         }

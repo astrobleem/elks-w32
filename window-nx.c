@@ -13,6 +13,8 @@ static GR_CURSOR_ID ibeam_cursor,wait_cursor;
 #include "menu-nx.h"
 #include "edit-nx.h"
 #include "edit-geometry.h"
+#include "icon-io.h"
+static const struct w32_icon *active_icon;
 static struct w32_menu *active_menu;
 static struct w32_edit *active_edit;
 static GR_WINDOW_ID edit_window;
@@ -208,7 +210,7 @@ int w32_display_open(void)
     text_opaque=0;text_bg_valid=0;active_font=0;fixed_font=0;held_valid=0;transparent_cursor=0;
 #if defined(W32_ELKS_WIDE) && defined(W32_NANOX)
     ibeam_cursor=wait_cursor=0;popup_window=0;popup_index=pending_popup=-1;
-    active_menu=0;client_top=22;active_edit=0;edit_window=0;focus_before_popup=0;
+    active_menu=0;active_icon=0;client_top=22;active_edit=0;edit_window=0;focus_before_popup=0;
 #endif
     palette_valid=pixel_valid=0;
     memset(font_metrics,0,sizeof font_metrics);
@@ -759,6 +761,32 @@ int w32_window_event(unsigned *msg, unsigned *key, unsigned *character)
         if (ev.type == GR_EVENT_TYPE_ERROR || ev.type == GR_EVENT_TYPE_NONE) return 0;
     }
 }
+#if defined(W32_ELKS_WIDE) && defined(W32_NANOX)
+void w32_window_set_icon(const struct w32_icon *icon){active_icon=icon;}
+/* Classic AND/XOR is composed over our already-painted solid titlebar;
+   identical-color runs avoid individual draw requests. */
+static unsigned long icon_rgb(unsigned i)
+{
+    unsigned v=active_icon->pixels[i];
+    return active_icon->palette[v&15u]^((v&0x80u)?0x00800000UL:0uL);
+}
+static void draw_title(void)
+{
+    unsigned x,y,end,n=(unsigned)strlen(caption),tw,th;
+    unsigned long rgb;
+    if(!active_icon){color(WHITE);text(8,5,caption,n);return;}
+    for(y=0;y<W32_ICON_SIDE;++y)for(x=0;x<W32_ICON_SIDE;x=end){
+        rgb=icon_rgb(y*W32_ICON_SIDE+x);end=x+1u;
+        while(end<W32_ICON_SIDE&&icon_rgb(y*W32_ICON_SIDE+end)==rgb)++end;
+        if(rgb!=0x00800000UL){
+            color(GR_RGB(rgb&255u,(rgb>>8)&255u,(rgb>>16)&255u));
+            GrFillRect(win,gc,5+x,3+y,end-x,1);
+        }
+    }
+    while(n&&(!w32_gdi_text_size(0,caption,n,&tw,&th)||tw>(unsigned)(ww-50)))--n;
+    if(n){color(WHITE);text(26,5,caption,n);}
+}
+#endif
 void w32_window_beginpaint(int erase,unsigned long background)
 {
     /* Chrome always uses the original system font and transparent text. */
@@ -776,7 +804,11 @@ void w32_window_beginpaint(int erase,unsigned long background)
     }
     color(BLACK); GrRect(win, gc, 0, 0, ww, wh);
     color(GR_RGB(0,0,128)); GrFillRect(win,gc,2,2,ww-4,19);
+#if defined(W32_ELKS_WIDE) && defined(W32_NANOX)
+    draw_title();
+#else
     color(WHITE); text(8,5,caption,strlen(caption));
+#endif
     color(GR_RGB(192,192,192)); GrFillRect(win,gc,ww-20,3,16,16);
     color(BLACK); text(ww-16,4,"X",1);
 #if defined(W32_ELKS_WIDE) && defined(W32_NANOX)
@@ -824,7 +856,7 @@ void w32_window_close(void)
     if (!display_open) return;
 #if defined(W32_ELKS_WIDE) && defined(W32_NANOX)
     if(popup_window)GrDestroyWindow(popup_window);
-    popup_window=0;popup_index=pending_popup=-1;active_menu=0;client_top=22;
+    popup_window=0;popup_index=pending_popup=-1;active_menu=0;active_icon=0;client_top=22;
     if(edit_window)GrDestroyWindow(edit_window);
     edit_window=0;active_edit=0;focus_before_popup=0;
 #endif

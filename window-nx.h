@@ -6,6 +6,8 @@ int w32_window_open(const char *title, int x, int y, int w, int h, unsigned long
 int w32_window_show(void);
 int w32_window_minimize(void);
 #if defined(W32_ELKS_WIDE) && defined(W32_NANOX)
+struct w32_icon;
+void w32_window_set_icon(const struct w32_icon *icon);
 int w32_window_cursor_kind(unsigned kind);
 int w32_window_foreground(void);
 struct w32_geometry {
