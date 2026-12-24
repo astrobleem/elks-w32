@@ -60,7 +60,7 @@ make wide-check
 ./w32wide wide.exe
 ```
 
-The last program deliberately exits with status 93 after testing a large interpreted image. Python 3 is only used by the developer build/check tooling and malformed-fixture generation; the ELKS runner does not require Python.
+The last program deliberately exits with status 93 after testing a large interpreted image. `asciitest.exe` is an original console utility witness; it deliberately exits with status 73 after checking ASCII character pointers and string copying. `asciilocal.exe` additionally checks the same operations within a locked guest-owned local-memory block on ELKS. Python 3 is only used by the developer build/check tooling and malformed-fixture generation; the ELKS runner does not require Python.
 
 ## What works in this preview
 
@@ -70,6 +70,7 @@ The last program deliberately exits with status 93 after testing a large interpr
 - Keyboard presses and ASCII characters, Backspace/Tab/Return, arrows, Home/End, and tested F1/F5/F11. The server's reported Alt modifier drives system key/character messages. Limited numeric accelerator resources generate ordinary window commands.
 - Limited GDI brushes, pens, text, geometric shapes, bitmaps, raster operations, and common device contexts.
 - Initial command-line and startup-info APIs, a small movable local-memory subset, and bounded ASCII string resources.
+- Bounded ASCII character navigation (`CharNextA`, `CharPrevA`) and string operations (`lstrcpynA`, `lstrcmpiA`, `lstrcatA`), up to 255 characters plus the terminator. Case-insensitive comparison is ASCII ordinal, not general locale collation; multibyte code pages, invalid spans and undefined overlapping copies are not supported.
 - One owned menu bar loaded from a standard numeric `RT_MENU` resource, with one level of dropdowns, mouse selection, checked/disabled state and menu commands.
 - One owned ASCII multiline EDIT child (up to 255 characters) with text APIs, keyboard editing, caret and focus, notifications, scrolling and menu-focus restoration.
 - Restricted synchronous `SendMessageA` for that EDIT control: text get/set/length, line count/index/length/copy, line-from-character and modified-state get/set. Selection get/set uses bounded character indices, and non-undoable selection replacement sends normal update/change notifications. Selected text is highlighted while the EDIT owns focus. No general message dispatch outside the owned control.

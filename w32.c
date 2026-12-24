@@ -76,6 +76,7 @@ enum { API_EXIT, API_MESSAGE, API_MODULE, API_REGISTER, API_CREATE,
        API_GETMENU, API_GETSUBMENU, API_ENABLEMENU, API_CHECKMENU,
        API_GETTEXT, API_SETTEXT, API_GETFOCUS, API_SETFOCUS, API_GETID, API_SENDMESSAGE,
 #endif
+       API_CHARNEXT, API_CHARPREV, API_STRCPYN, API_STRCMPI, API_STRCAT,
        API_COUNT };
 typedef char api_tokens_disjoint[(4uL*API_COUNT<CALLBACK_RETURN-SERVICE_TOKEN)?1:-1];
 static struct api { const char *dll; const char *name; unsigned argc; U32 iat; } apis[API_COUNT] = {
@@ -161,6 +162,11 @@ static struct api { const char *dll; const char *name; unsigned argc; U32 iat; }
     {"USER32.DLL","GetDlgCtrlID",1,0},
     {"USER32.DLL","SendMessageA",4,0}
 #endif
+    ,{"USER32.DLL","CharNextA",1,0},
+    {"USER32.DLL","CharPrevA",2,0},
+    {"KERNEL32.DLL","lstrcpynA",3,0},
+    {"KERNEL32.DLL","lstrcmpiA",2,0},
+    {"KERNEL32.DLL","lstrcatA",2,0}
 #endif
 };
 #define P_EXEC 0x20000000uL
@@ -588,6 +594,99 @@ static int guest_ansi(U32 addr,char *out,unsigned cap)
         if (!out[i])return 1;
     }
     return 0;
+}
+/* Bounded ASCII-only subset: no system code-page, locale collation or
+ * native pointers. Prove every complete guest span before copying. */
+#define ASCII_CAP 256u
+static int ascii_span(U32 addr,unsigned n,U32 flags)
+{
+#ifdef W32_WIDE_GUI
+    return wide_guest_contains(addr,n,flags);
+#else
+    return guest_bytes(addr,n,flags)!=0;
+#endif
+}
+static int ascii_read(U32 addr,U8 *out,unsigned n)
+{
+#ifdef W32_WIDE_GUI
+    return wide_guest_read(addr,out,n);
+#else
+    U8 *p=guest_bytes(addr,n,P_READ);
+    if(!p)return 0;
+    memcpy(out,p,n);return 1;
+#endif
+}
+static int ascii_write(U32 addr,U8 *buf,unsigned n)
+{
+    if(!ascii_span(addr,n,P_WRITE))return 0;
+#ifdef W32_WIDE_GUI
+    return wide_guest_write(addr,buf,n);
+#else
+    memcpy(guest_bytes(addr,n,P_WRITE),buf,n);return 1;
+#endif
+}
+/* Read at most limit bytes within a single validated guest region. A bounded
+ * copy may stop at its prefix limit; full string callers require a NUL. */
+static int ascii_scan(U32 addr,U8 *buf,unsigned limit,unsigned *len,unsigned *terminated)
+{
+    unsigned i;
+    if(!limit||limit>ASCII_CAP)return 0;
+    *terminated=0;
+    for(i=0;i<limit;++i) {
+        if(!ascii_span(addr,i+1u,P_READ)||!ascii_read(addr+i,buf+i,1)||buf[i]>127u)return 0;
+        if(!buf[i]){*terminated=1;*len=i;return 1;}
+    }
+    *len=limit;return 1;
+}
+static int ascii_full(U32 addr,U8 *buf,unsigned *len)
+{
+    unsigned terminated;
+    return ascii_scan(addr,buf,ASCII_CAP,len,&terminated)&&terminated;
+}
+static unsigned ascii_fold(unsigned ch)
+{
+    return ch>='A'&&ch<='Z'?ch+('a'-'A'):ch;
+}
+static const char *ascii_api(unsigned api,U32 *a,U32 *result)
+{
+    U8 left[ASCII_CAP],right[ASCII_CAP];
+    unsigned n=0,m=0,limit,terminated,readn,i,x,y;
+    *result=0;
+    if(api==API_CHARNEXT||api==API_CHARPREV) {
+        if(!ascii_full(a[0],left,&n))return "invalid bounded ASCII navigation string";
+        if(api==API_CHARNEXT){*result=a[0]+(n?1u:0u);return 0;}
+        if(a[1]<a[0]||a[1]-a[0]>n)return "CharPrevA outside bounded string";
+        *result=a[1]==a[0]?a[0]:a[1]-1u;return 0;
+    }
+    if(api==API_STRCPYN) {
+        if(!a[2]||a[2]>ASCII_CAP)return "unsupported lstrcpynA capacity";
+        limit=(unsigned)a[2];
+        if(!ascii_scan(a[1],left,limit>1u?limit-1u:1u,&n,&terminated))
+            return "invalid lstrcpynA ASCII source";
+        readn=n+terminated;
+        if(n>=limit)n=limit-1u;
+        if(!ascii_span(a[0],limit,P_WRITE)||overlaps(a[0],limit,a[1],readn))
+            return "invalid lstrcpynA destination or overlap";
+        left[n]=0;
+        if(!ascii_write(a[0],left,n+1u))return "invalid lstrcpynA destination";
+        *result=a[0];return 0;
+    }
+    if(!ascii_full(a[0],left,&n)||!ascii_full(a[1],right,&m))
+        return "invalid bounded ASCII string";
+    if(api==API_STRCMPI) {
+        for(i=0;;++i) {
+            x=ascii_fold(left[i]);y=ascii_fold(right[i]);
+            if(x!=y){*result=x<y?0xffffffffuL:1u;return 0;}
+            if(!x)return 0;
+        }
+    }
+    if(api==API_STRCAT) {
+        if(m>ASCII_CAP-1u-n||!ascii_span(a[0],n+m+1u,P_WRITE)||
+           overlaps(a[0],n+m+1u,a[1],m+1u))return "invalid lstrcatA destination or overlap";
+        if(!ascii_write(a[0]+n,right,m+1u))return "invalid lstrcatA destination";
+        *result=a[0];return 0;
+    }
+    return "unsupported bounded ASCII API";
 }
 static const char *string_api(unsigned api,U32 *a,U32 *result)
 {
@@ -2355,6 +2454,8 @@ static const char *run_pe(U32 *result)
                     error=message_box(data,&c.r[0]);
                 } else if (api==API_STRLEN||api==API_STRCMP||api==API_STRCPY)
                     error=string_api(api,args,&c.r[0]);
+                else if(api>=API_CHARNEXT&&api<=API_STRCAT)
+                    error=ascii_api(api,args,&c.r[0]);
                 else if(api==API_WSPRINTF)
                     error=format_api(args[0],args[1],lastsp+12u,&c.r[0]);
                 else error=win_api(&c,api,args);
