@@ -1002,6 +1002,7 @@ static unsigned initial_invalid, paint_erase, next_paint_erase, pending_char, la
 #ifdef W32_WIDE_GUI
 static unsigned last_mods,pending_char_message,last_hwnd,pending_char_hwnd,pending_char_mods;
 #include "wide-edit.h"
+#include "default-window.h"
 #include "wide-post.h"
 #include "wide-sysmenu.h"
 static struct post_queue posts;
@@ -2097,12 +2098,21 @@ dialog_edit_message:
             edit_user_data=0;edit_live=edit_ever=1;c->r[0]=EDIT_HWND;return 0;
         }
 #endif
-        if (window_live || !window_proc || a[0] || (a[3]!=0x00c80000uL && a[3]!=0x00ca0000uL) ||
-            a[4]>1024 || a[5]>1024 || a[6]<128 || a[6]>1024 ||
-            a[7]<80 || a[7]>768 || a[8] || a[9] || a[10]!=image || a[11] ||
+        if (window_live || !window_proc || a[0] || a[8] || a[9] || a[10]!=image || a[11] ||
             !guest_string(a[1],name,sizeof name) || strcmp(name,class_name) ||
             !guest_string(a[2],title,sizeof title))
             return "unsupported CreateWindowExA";
+        if(a[3]!=0x00c80000uL&&a[3]!=0x00ca0000uL)
+            return "unsupported top-level style: fixed caption/system menu, optional programmatic minimize";
+#ifdef W32_WIDE_GUI
+        if(a[4]==W32_CW_DEFAULT||a[6]==W32_CW_DEFAULT){
+            if(!w32_display_open())return 0;
+            if(!default_window_geometry(a+4,w32_system_metric(0),w32_system_metric(1)))
+                return "unsupported default main window geometry";
+        }
+#endif
+        if(a[4]>1024||a[5]>1024||a[6]<128||a[6]>1024||a[7]<80||a[7]>768)
+            return "unsupported CreateWindowExA geometry";
 #ifdef W32_WIDE_GUI
         if(!w32_menu_load(class_menu_id))return "invalid or unsupported RT_MENU resource";
 #endif

@@ -248,12 +248,18 @@ unsigned w32_system_metric(unsigned index)
 }
 int w32_window_open(const char *title, int x, int y, int w, int h, unsigned long background)
 {
+    GR_WINDOW_INFO info;
     if(win||!w32_display_open())return 0;
     if(w<128||h<80||x<0||y<0||x>screen_width-w||y>screen_height-h)return 0;
-    win = GrNewWindowEx(GR_WM_PROPS_NODECORATE | GR_WM_PROPS_NOMOVE,
+    win = GrNewWindowEx(GR_WM_PROPS_NODECORATE | GR_WM_PROPS_NOMOVE | GR_WM_PROPS_NORESIZE,
                         title, GR_ROOT_WINDOW_ID, x, y, w, h,
                         GR_RGB(background&255u,(background>>8)&255u,(background>>16)&255u));
     if (!win) return 0;
+    GrFlush();GrGetWindowInfo(win,&info);
+    if(info.wid!=win||info.parent!=GR_ROOT_WINDOW_ID||info.inputonly||
+       info.bordersize||info.x!=x||info.y!=y||info.width!=w||info.height!=h){
+        GrDestroyWindow(win);win=0;return 0;
+    }
     ww = w; wh = h;
     strcpy(caption, title);
     GrSelectEvents(win, GR_EVENT_MASK_EXPOSURE | GR_EVENT_MASK_KEY_DOWN |
