@@ -42,7 +42,7 @@ The arithmetic sample deliberately exits with status 37. Press Enter to dismiss 
 
 ### Menus and text entry
 
-The original PE32 `menu.exe`, `edit.exe`, `editlong.exe` and `editmenu.exe` examples exercise resource-based menu bars, mouse selection and a bounded multiline EDIT child control. The menu example shows checkmarks, disabled commands and separators. The edit examples exercise typing, Backspace, Return, Home/End, arrow movement and caret scrolling. These are compatibility witnesses with intentional input sequences, not general-purpose editors.
+The original PE32 `menu.exe`, `edit.exe`, `editlong.exe`, `editmenu.exe` and `editmsg.exe` examples exercise resource-based menu bars, mouse selection and a bounded multiline EDIT child control. The menu example shows checkmarks, disabled commands and separators. The edit examples exercise typing, Backspace, Return, Home/End, arrow movement and caret scrolling. `editmsg.exe` additionally checks synchronous text and line queries through `SendMessageA`; press End, B, Down, then Esc for its input witness. These are compatibility witnesses with intentional input sequences, not general-purpose editors.
 
 ![Original PE32 menu example](menu.png)
 ![Original PE32 multiline EDIT and menu example](edit.png)
@@ -71,6 +71,7 @@ The last program deliberately exits with status 93 after testing a large interpr
 - Initial command-line and startup-info APIs, a small movable local-memory subset, and bounded ASCII string resources.
 - One owned menu bar loaded from a standard numeric `RT_MENU` resource, with one level of dropdowns, mouse selection, checked/disabled state and menu commands.
 - One owned ASCII multiline EDIT child (up to 255 characters) with text APIs, keyboard editing, caret and focus, notifications, scrolling and menu-focus restoration.
+- Restricted synchronous `SendMessageA` for that EDIT control: text get/set/length, line count/index/length/copy, line-from-character and modified-state get/set. No general message dispatch outside the owned control.
 
 The protected-mode ELKS prototype has executed an independently generated 460,467-byte mapped console image, independent GUI and cross-bank buffer fixtures, and basic GDI and input examples. It rejects unknown instructions or imports rather than pretending they succeeded.
 

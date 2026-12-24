@@ -12,6 +12,11 @@ lstrcmpA:
 .globl RegisterClassA
 RegisterClassA:
     jmp *iat_RegisterClassA
+#ifdef WITH_EDITMSG
+.globl SendMessageA
+SendMessageA:
+    jmp *iat_SendMessageA
+#endif
 .globl GetWindowTextA
 GetWindowTextA:
     jmp *iat_GetWindowTextA
@@ -95,6 +100,9 @@ ilt_KERNEL32:
     .long api_lstrcmpA-0x400000
     .long 0
 ilt_USER32:
+#ifdef WITH_EDITMSG
+    .long api_SendMessageA-0x400000
+#endif
     .long api_GetMenu-0x400000
     .long api_GetSubMenu-0x400000
     .long api_RegisterClassA-0x400000
@@ -130,6 +138,9 @@ iat_GetModuleHandleA: .long api_GetModuleHandleA-0x400000
 iat_lstrcmpA: .long api_lstrcmpA-0x400000
     .long 0
 iat_USER32:
+#ifdef WITH_EDITMSG
+iat_SendMessageA: .long api_SendMessageA-0x400000
+#endif
 iat_GetMenu: .long api_GetMenu-0x400000
 iat_GetSubMenu: .long api_GetSubMenu-0x400000
 iat_RegisterClassA: .long api_RegisterClassA-0x400000
@@ -159,6 +170,10 @@ iat_PatBlt: .long api_PatBlt-0x400000
 iat_DeleteObject: .long api_DeleteObject-0x400000
     .long 0
 .section .idata$6,"aw"
+#ifdef WITH_EDITMSG
+api_SendMessageA: .word 0
+    .asciz "SendMessageA"
+#endif
 api_ExitProcess: .word 0
     .asciz "ExitProcess"
 api_GetModuleHandleA: .word 0

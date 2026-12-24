@@ -4,7 +4,7 @@
 #define EDIT_HWND 0x20u
 #define EDIT_CAP 256u
 struct w32_edit {
-    unsigned id,len,caret,width,height;
+    unsigned id,len,caret,width,height,modified;
     char text[EDIT_CAP];
 };
 int w32_edit_open(struct w32_edit *edit,int x,int y,int w,int h);

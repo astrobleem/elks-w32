@@ -16,13 +16,14 @@ arith2.o: arith.c
 	$(CC) $(I386) -DINPUT=19 -c -o $@ $<
 arith2.exe: arith2.o imports.o
 	$(LD) -mi386pe $(PEFLAGS) --subsystem console --section-start=.bss=0x424000 -o $@ $^
-fixtures: all arith2.exe wide.exe widebss.exe widebounds.exe wideevents.exe startup.exe badout.exe badcall.exe badframe.exe heap.exe heapsize.exe heapfree.exe heaphndl.exe resource.exe resedge.exe reslen.exe resout.exe prefbase.exe reltype.exe relblock.exe reltarg.exe relstrip.exe oldbind.exe bindold.exe bindfwd.exe bindilt.exe bindsym.exe bindspan.exe bindterm.exe bindiat.exe bindord.exe cursor.exe badclass.exe keyhold.exe accel.exe accelend.exe accelflg.exe navkeys.exe menu.exe menuend.exe menunest.exe edit.exe editbad.exe editlong.exe editmenu.exe
-check: fixtures keycheck acccheck
+fixtures: all arith2.exe wide.exe widebss.exe widebounds.exe wideevents.exe startup.exe badout.exe badcall.exe badframe.exe heap.exe heapsize.exe heapfree.exe heaphndl.exe resource.exe resedge.exe reslen.exe resout.exe prefbase.exe reltype.exe relblock.exe reltarg.exe relstrip.exe oldbind.exe bindold.exe bindfwd.exe bindilt.exe bindsym.exe bindspan.exe bindterm.exe bindiat.exe bindord.exe cursor.exe badclass.exe keyhold.exe accel.exe accelend.exe accelflg.exe navkeys.exe menu.exe menuend.exe menunest.exe edit.exe editbad.exe editlong.exe editmenu.exe editmsg.exe editmsg-handle.exe editmsg-unknown.exe editmsg-buffer.exe
+check: fixtures keycheck acccheck editstatecheck
 	python3 check.py
 	./keycheck
 	./acccheck
+	./editstatecheck
 clean:
-	rm -f arith.o arith2.o imports.o arith.exe arith2.exe w32 msgbox.o gui-imports.o msgbox.exe window.o window-imports.o window.exe rally.o rally-imports.o rally.exe blit.o blit-imports.o blit.exe geom.o geom-imports.o geom.exe text.o text-imports.o text.exe poly.o poly-imports.o poly.exe rop.o rop-imports.o rop.exe dc.o dc-imports.o dc.exe events.o events-imports.o events.exe mono.o mono-imports.o mono.exe state.o state-imports.o state.exe close.o close-imports.o close.exe w32wide wide.o widebss.o wide-entry.o wide.exe widebss.exe w32wide-alloc wide-bounds.o widebounds.exe wideevents.o wideevents.exe startup.o startup.exe badout.o badout.exe badcall.o badcall.exe badframe.o badframe.exe heap.o heap.exe heapsize.o heapsize.exe heapfree.o heapfree.exe heaphndl.o heaphndl.exe resource.o resource.exe resedge.o resedge.exe reslen.o reslen.exe resout.o resout.exe prefbase.o prefbase.exe reltype.exe relblock.exe reltarg.exe relstrip.exe oldbind.o oldbind.exe bindold.exe bindfwd.exe bindilt.exe bindsym.exe bindspan.exe bindterm.exe bindiat.exe bindord.exe cursor.o badclass.o cursor-imports.o cursor.exe badclass.exe keycheck keyhold.o keyhold.exe accel.o accel-imports.o accel-resource.o accelend.o accelflg.o accel.exe accelend.exe accelflg.exe acccheck navkeys.o navkeys.exe menu.o menu-imports.o menu-resource.o menuend.o menunest.o menu.exe menuend.exe menunest.exe edit.o editbad.o edit-imports.o editlong.o editmenu.o edit.exe editbad.exe editlong.exe editmenu.exe
+	rm -f arith.o arith2.o imports.o arith.exe arith2.exe w32 msgbox.o gui-imports.o msgbox.exe window.o window-imports.o window.exe rally.o rally-imports.o rally.exe blit.o blit-imports.o blit.exe geom.o geom-imports.o geom.exe text.o text-imports.o text.exe poly.o poly-imports.o poly.exe rop.o rop-imports.o rop.exe dc.o dc-imports.o dc.exe events.o events-imports.o events.exe mono.o mono-imports.o mono.exe state.o state-imports.o state.exe close.o close-imports.o close.exe w32wide wide.o widebss.o wide-entry.o wide.exe widebss.exe w32wide-alloc wide-bounds.o widebounds.exe wideevents.o wideevents.exe startup.o startup.exe badout.o badout.exe badcall.o badcall.exe badframe.o badframe.exe heap.o heap.exe heapsize.o heapsize.exe heapfree.o heapfree.exe heaphndl.o heaphndl.exe resource.o resource.exe resedge.o resedge.exe reslen.o reslen.exe resout.o resout.exe prefbase.o prefbase.exe reltype.exe relblock.exe reltarg.exe relstrip.exe oldbind.o oldbind.exe bindold.exe bindfwd.exe bindilt.exe bindsym.exe bindspan.exe bindterm.exe bindiat.exe bindord.exe cursor.o badclass.o cursor-imports.o cursor.exe badclass.exe keycheck keyhold.o keyhold.exe accel.o accel-imports.o accel-resource.o accelend.o accelflg.o accel.exe accelend.exe accelflg.exe acccheck navkeys.o navkeys.exe menu.o menu-imports.o menu-resource.o menuend.o menunest.o menu.exe menuend.exe menunest.exe edit.o editbad.o edit-imports.o editlong.o editmenu.o edit.exe editbad.exe editlong.exe editmenu.exe editmsg.o editmsg-imports.o editmsg-handle.o editmsg-unknown.o editmsg-buffer.o editmsg.exe editmsg-handle.exe editmsg-unknown.exe editmsg-buffer.exe editstatecheck
 .PHONY: all fixtures check clean
 msgbox.o: msgbox.c
 	$(CC) $(I386) -c -o $@ $<
@@ -284,4 +285,25 @@ editlong.exe: editlong.o edit-imports.o
 editmenu.o: edit.c win32.h
 	$(CC) $(I386) -fno-jump-tables -DWITH_MENU -c -o $@ $<
 editmenu.exe: editmenu.o edit-imports.o menu-resource.o
+	$(LD) -mi386pe $(PEFLAGS) --subsystem windows -o $@ $^
+
+editstatecheck: edit-state-check.c wide-edit.h edit-nx.h
+	$(CC) $(CFLAGS) -o $@ $<
+editmsg-imports.o: edit-imports.S
+	$(CC) -m32 -DWITH_EDITMSG -c -o $@ $<
+editmsg.o: editmsg.c win32.h
+	$(CC) $(I386) -fno-jump-tables -c -o $@ $<
+editmsg-handle.o: editmsg.c win32.h
+	$(CC) $(I386) -fno-jump-tables -DBAD_HANDLE -c -o $@ $<
+editmsg-unknown.o: editmsg.c win32.h
+	$(CC) $(I386) -fno-jump-tables -DBAD_MESSAGE -c -o $@ $<
+editmsg-buffer.o: editmsg.c win32.h
+	$(CC) $(I386) -fno-jump-tables -DBAD_BUFFER -c -o $@ $<
+editmsg.exe: editmsg.o editmsg-imports.o
+	$(LD) -mi386pe $(PEFLAGS) --subsystem windows -o $@ $^
+editmsg-handle.exe: editmsg-handle.o editmsg-imports.o
+	$(LD) -mi386pe $(PEFLAGS) --subsystem windows -o $@ $^
+editmsg-unknown.exe: editmsg-unknown.o editmsg-imports.o
+	$(LD) -mi386pe $(PEFLAGS) --subsystem windows -o $@ $^
+editmsg-buffer.exe: editmsg-buffer.o editmsg-imports.o
 	$(LD) -mi386pe $(PEFLAGS) --subsystem windows -o $@ $^

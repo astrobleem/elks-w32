@@ -18,7 +18,7 @@ static int edit_replace(const char *s)
             ++i;
         } else if(ch<32u||ch>126u)return 0;
     }
-    memcpy(edit.text,s,n+1u);edit.len=n;edit.caret=0;
+    memcpy(edit.text,s,n+1u);edit.len=n;edit.caret=0;edit.modified=0;
     return 1;
 }
 /* Return 1 changed, 0 ordinary ignored/boundary, -1 limit reached. */
@@ -29,7 +29,7 @@ static int edit_char(unsigned ch)
         if(!i)return 0;
         n=edit.text[i-1u]==10?2u:1u;
         memmove(edit.text+i-n,edit.text+i,edit.len-i+1u);
-        edit.caret-=n;edit.len-=n;return 1;
+        edit.caret-=n;edit.len-=n;edit.modified=1;return 1;
     }
     if(ch==13u)n=2;
     else if(ch<32u||ch>126u)return 0;
@@ -37,7 +37,7 @@ static int edit_char(unsigned ch)
     memmove(edit.text+i+n,edit.text+i,edit.len-i+1u);
     edit.text[i]=(char)ch;
     if(n==2u)edit.text[i+1u]='\n';
-    edit.caret+=n;edit.len+=n;return 1;
+    edit.caret+=n;edit.len+=n;edit.modified=1;return 1;
 }
 static unsigned edit_line_start(unsigned i)
 {
@@ -48,6 +48,38 @@ static unsigned edit_line_end(unsigned i)
 {
     while(i<edit.len&&edit.text[i]!=13)++i;
     return i;
+}
+/* The current style has no wrapping or selection. ANSI character indices
+ * count CRLF bytes, while line lengths leave both newline bytes out. */
+static unsigned edit_line_count(void)
+{
+    unsigned i,n=1;
+    for(i=0;i<edit.len;++i)if(edit.text[i]=='\n')++n;
+    return n;
+}
+static U32 edit_line_index(U32 line)
+{
+    unsigned i;
+    if(line==0xffffffffuL)return edit_line_start(edit.caret);
+    if(!line)return 0;
+    for(i=0;i<edit.len;++i)if(edit.text[i]=='\n'&&!--line)return i+1u;
+    return 0xffffffffuL;
+}
+static U32 edit_line_number(U32 at)
+{
+    unsigned i,n=0;
+    if(at==0xffffffffuL)at=edit.caret;
+    if(at>edit.len)return 0xffffffffuL;
+    for(i=0;i<(unsigned)at;++i)if(edit.text[i]=='\n')++n;
+    return n;
+}
+static unsigned edit_line_length(U32 at)
+{
+    unsigned start;
+    if(at==0xffffffffuL)at=edit.caret;
+    if(at>edit.len)return 0;
+    start=edit_line_start((unsigned)at);
+    return edit_line_end(start)-start;
 }
 static int edit_navigation(unsigned key)
 {

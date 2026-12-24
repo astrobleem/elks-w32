@@ -74,7 +74,7 @@ enum { API_EXIT, API_MESSAGE, API_MODULE, API_REGISTER, API_CREATE,
        API_LOCALALLOC, API_LOCALLOCK, API_LOCALUNLOCK, API_LOCALREALLOC, API_LOCALFREE, API_LASTERROR,
        API_LOADSTRING, API_LOADCURSOR, API_REGISTEREX, API_LOADACCEL, API_TRANSLATEACCEL,
        API_GETMENU, API_GETSUBMENU, API_ENABLEMENU, API_CHECKMENU,
-       API_GETTEXT, API_SETTEXT, API_GETFOCUS, API_SETFOCUS, API_GETID,
+       API_GETTEXT, API_SETTEXT, API_GETFOCUS, API_SETFOCUS, API_GETID, API_SENDMESSAGE,
 #endif
        API_COUNT };
 typedef char api_tokens_disjoint[(4uL*API_COUNT<CALLBACK_RETURN-SERVICE_TOKEN)?1:-1];
@@ -158,7 +158,8 @@ static struct api { const char *dll; const char *name; unsigned argc; U32 iat; }
     {"USER32.DLL","SetWindowTextA",2,0},
     {"USER32.DLL","GetFocus",0,0},
     {"USER32.DLL","SetFocus",1,0},
-    {"USER32.DLL","GetDlgCtrlID",1,0}
+    {"USER32.DLL","GetDlgCtrlID",1,0},
+    {"USER32.DLL","SendMessageA",4,0}
 #endif
 #endif
 };
@@ -1239,6 +1240,56 @@ static const char *win_api(struct cpu *c, unsigned api, U32 *a)
         /* A programmatic WM_SETTEXT on multiline EDIT does not send
            EN_CHANGE. The real display is updated synchronously. */
         w32_edit_redraw();c->r[0]=1;return 0;
+    case API_SENDMESSAGE:
+        /* Only an interpreter-owned EDIT control and a bounded, synchronous
+           message set. Never forward a guest HWND or message to a host OS. */
+        c->r[0]=0;
+        if(!edit_live||a[0]!=EDIT_HWND||!window_live||destroying)
+            return "SendMessageA requires the live owned EDIT";
+        switch(a[1]) {
+        case 0x000cu: /* WM_SETTEXT */
+            if(a[2])return "unsupported EDIT WM_SETTEXT parameter";
+            wire[0]=0;
+            if(a[3]&&!guest_ansi(a[3],(char *)wire,sizeof wire))return 0;
+            if(!edit_replace((const char *)wire))return 0;
+            w32_edit_redraw();c->r[0]=1;return 0;
+        case 0x000du: /* WM_GETTEXT, including final NUL */
+            if(!a[2]||a[2]>0x7fffffffuL)return 0;
+            n=edit.len;
+            if((U32)n>=a[2])n=(unsigned)(a[2]-1uL);
+            p=GUI_OUT(a[3],n+1u);if(!p)return "invalid EDIT WM_GETTEXT output";
+            memcpy(p,edit.text,n);p[n]=0;GUI_COMMIT(a[3],n+1u);c->r[0]=n;return 0;
+        case 0x000eu: /* WM_GETTEXTLENGTH */
+            if(a[2]||a[3])return "unsupported EDIT WM_GETTEXTLENGTH parameters";
+            c->r[0]=edit.len;return 0;
+        case 0x00b8u: /* EM_GETMODIFY */
+            if(a[2]||a[3])return "unsupported EDIT EM_GETMODIFY parameters";
+            c->r[0]=edit.modified;return 0;
+        case 0x00b9u: /* EM_SETMODIFY */
+            if(a[3])return "unsupported EDIT EM_SETMODIFY parameter";
+            edit.modified=a[2]!=0;return 0;
+        case 0x00bau: /* EM_GETLINECOUNT */
+            if(a[2]||a[3])return "unsupported EDIT EM_GETLINECOUNT parameters";
+            c->r[0]=edit_line_count();return 0;
+        case 0x00bbu: /* EM_LINEINDEX */
+            if(a[3])return "unsupported EDIT EM_LINEINDEX parameter";
+            c->r[0]=edit_line_index(a[2]);return 0;
+        case 0x00c1u: /* EM_LINELENGTH */
+            if(a[3])return "unsupported EDIT EM_LINELENGTH parameter";
+            c->r[0]=edit_line_length(a[2]);return 0;
+        case 0x00c9u: /* EM_LINEFROMCHAR */
+            if(a[3])return "unsupported EDIT EM_LINEFROMCHAR parameter";
+            c->r[0]=edit_line_number(a[2]);return 0;
+        case 0x00c4u: /* EM_GETLINE: first WORD is capacity; no trailing NUL */
+            if(a[2]==0xffffffffuL)return 0;
+            l=edit_line_index(a[2]);if(l==0xffffffffuL)return 0;
+            p=GUI_IN(a[3],2);if(!p)return "invalid EDIT EM_GETLINE capacity";
+            n=edit_line_length(l);i=r16(p);if(n>i)n=i;
+            if(!n)return 0;
+            p=GUI_OUT(a[3],n);if(!p)return "invalid EDIT EM_GETLINE output";
+            memcpy(p,edit.text+(unsigned)l,n);GUI_COMMIT(a[3],n);c->r[0]=n;return 0;
+        default:return "unsupported owned EDIT message";
+        }
     case API_GETFOCUS:
         c->r[0]=window_live&&visible&&!iconic?w32_window_focus():0;return 0;
     case API_SETFOCUS:
