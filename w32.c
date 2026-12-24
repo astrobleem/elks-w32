@@ -75,6 +75,7 @@ enum { API_EXIT, API_MESSAGE, API_MODULE, API_REGISTER, API_CREATE,
        API_LOADSTRING, API_LOADCURSOR, API_REGISTEREX, API_LOADACCEL, API_TRANSLATEACCEL,
        API_GETMENU, API_GETSUBMENU, API_ENABLEMENU, API_CHECKMENU,
        API_GETTEXT, API_SETTEXT, API_GETFOCUS, API_SETFOCUS, API_GETID, API_SENDMESSAGE,
+       API_GLOBALALLOC, API_GLOBALLOCK, API_GLOBALUNLOCK, API_GLOBALFREE,
 #endif
        API_CHARNEXT, API_CHARPREV, API_STRCPYN, API_STRCMPI, API_STRCAT,
        API_COUNT };
@@ -160,7 +161,11 @@ static struct api { const char *dll; const char *name; unsigned argc; U32 iat; }
     {"USER32.DLL","GetFocus",0,0},
     {"USER32.DLL","SetFocus",1,0},
     {"USER32.DLL","GetDlgCtrlID",1,0},
-    {"USER32.DLL","SendMessageA",4,0}
+    {"USER32.DLL","SendMessageA",4,0},
+    {"KERNEL32.DLL","GlobalAlloc",2,0},
+    {"KERNEL32.DLL","GlobalLock",1,0},
+    {"KERNEL32.DLL","GlobalUnlock",1,0},
+    {"KERNEL32.DLL","GlobalFree",1,0}
 #endif
     ,{"USER32.DLL","CharNextA",1,0},
     {"USER32.DLL","CharPrevA",2,0},
@@ -247,6 +252,7 @@ static U8 command_line[81];
 static unsigned command_length;
 static U32 resource_rva,resource_size,reloc_rva,reloc_size;
 #include "wide-local-heap.h"
+#include "wide-global-heap.h"
 #endif
 #include "wide-elks-storage.h"
 #ifdef W32_WIDE_GUI
@@ -1302,8 +1308,16 @@ static const char *win_api(struct cpu *c, unsigned api, U32 *a)
         c->r[0]=local_reallocate(a[0],a[1],a[2]);return 0;
     case API_LOCALFREE:
         c->r[0]=local_free(a[0]);return 0;
+    case API_GLOBALALLOC:
+        c->r[0]=global_allocate(a[0],a[1]);return 0;
+    case API_GLOBALLOCK:
+        c->r[0]=global_lock(a[0]);return 0;
+    case API_GLOBALUNLOCK:
+        c->r[0]=global_unlock(a[0]);return 0;
+    case API_GLOBALFREE:
+        c->r[0]=global_free(a[0]);return 0;
     case API_LASTERROR:
-        /* Errors from the supported process-local heap APIs. */
+        /* Errors from the supported process-owned heap APIs. */
         c->r[0]=local_last_error;return 0;
     case API_LOADACCEL:
         c->r[0]=0;
@@ -2591,6 +2605,7 @@ int main(int argc, char **argv)
     close_window();
 #endif
 #ifdef W32_WIDE_GUI
+    global_release_all();
     local_release_all();
 #endif
     release_sections();

@@ -79,6 +79,7 @@ static int wide_guest_read(U32 addr,U8 *buf,unsigned n)
     if(s){memcpy(buf,s,n);return 1;}
 #ifdef W32_WIDE_GUI
     if(addr>=LOCAL_PTR_BASE&&addr<LOCAL_HANDLE_BASE)return local_exchange(addr,buf,n,0);
+    if(addr>=GLOBAL_PTR_BASE&&addr<GLOBAL_HANDLE_BASE)return global_exchange(addr,buf,n,0);
     if(addr>=COMMAND_BASE&&in_range(addr-COMMAND_BASE,n,command_length)) {
         memcpy(buf,command_line+(unsigned)(addr-COMMAND_BASE),n);return 1;
     }
@@ -94,6 +95,7 @@ static int wide_guest_write(U32 addr,U8 *buf,unsigned n)
     if(s){memcpy(s,buf,n);return 1;}
 #ifdef W32_WIDE_GUI
     if(addr>=LOCAL_PTR_BASE&&addr<LOCAL_HANDLE_BASE)return local_exchange(addr,buf,n,1);
+    if(addr>=GLOBAL_PTR_BASE&&addr<GLOBAL_HANDLE_BASE)return global_exchange(addr,buf,n,1);
 #endif
     return addr>=image&&wide_image_write(addr-image,buf,n,P_WRITE,0);
 }
@@ -116,6 +118,7 @@ static int wide_guest_contains(U32 addr,unsigned n,U32 flags)
 {
     if(wide_stack_bytes(addr,n))return 1;
     if(addr>=LOCAL_PTR_BASE&&addr<LOCAL_HANDLE_BASE)return local_region(addr,n)!=0;
+    if(addr>=GLOBAL_PTR_BASE&&addr<GLOBAL_HANDLE_BASE)return global_region(addr,n)!=0;
     if(flags==P_READ&&addr>=COMMAND_BASE&&in_range(addr-COMMAND_BASE,n,command_length))return 1;
     if(flags==P_READ&&addr>=CREATE_BASE&&in_range(addr-CREATE_BASE,n,sizeof create_struct))return 1;
     return addr>=image&&wide_contains(addr-image,n,flags,0);

@@ -1,0 +1,90 @@
+/* Original PE32 ordinary global-heap witness imports. */
+.text
+.globl ExitProcess
+ExitProcess:
+    jmp *iat_ExitProcess
+.globl GlobalAlloc
+GlobalAlloc:
+    jmp *iat_GlobalAlloc
+.globl GlobalLock
+GlobalLock:
+    jmp *iat_GlobalLock
+.globl GlobalUnlock
+GlobalUnlock:
+    jmp *iat_GlobalUnlock
+.globl GlobalFree
+GlobalFree:
+    jmp *iat_GlobalFree
+.globl LocalAlloc
+LocalAlloc:
+    jmp *iat_LocalAlloc
+.globl LocalFree
+LocalFree:
+    jmp *iat_LocalFree
+.globl GetLastError
+GetLastError:
+    jmp *iat_GetLastError
+.globl lstrlenA
+lstrlenA:
+    jmp *iat_lstrlenA
+.globl lstrcpynA
+lstrcpynA:
+    jmp *iat_lstrcpynA
+.globl lstrcmpA
+lstrcmpA:
+    jmp *iat_lstrcmpA
+.section .idata$2,"aw"
+    .long ilt_KERNEL32-0x400000,0,0,dll_KERNEL32-0x400000,iat_KERNEL32-0x400000
+.section .idata$4,"aw"
+ilt_KERNEL32:
+    .long api_ExitProcess-0x400000
+    .long api_GlobalAlloc-0x400000
+    .long api_GlobalLock-0x400000
+    .long api_GlobalUnlock-0x400000
+    .long api_GlobalFree-0x400000
+    .long api_LocalAlloc-0x400000
+    .long api_LocalFree-0x400000
+    .long api_GetLastError-0x400000
+    .long api_lstrlenA-0x400000
+    .long api_lstrcpynA-0x400000
+    .long api_lstrcmpA-0x400000
+    .long 0
+.section .idata$5,"aw"
+iat_KERNEL32:
+iat_ExitProcess: .long api_ExitProcess-0x400000
+iat_GlobalAlloc: .long api_GlobalAlloc-0x400000
+iat_GlobalLock: .long api_GlobalLock-0x400000
+iat_GlobalUnlock: .long api_GlobalUnlock-0x400000
+iat_GlobalFree: .long api_GlobalFree-0x400000
+iat_LocalAlloc: .long api_LocalAlloc-0x400000
+iat_LocalFree: .long api_LocalFree-0x400000
+iat_GetLastError: .long api_GetLastError-0x400000
+iat_lstrlenA: .long api_lstrlenA-0x400000
+iat_lstrcpynA: .long api_lstrcpynA-0x400000
+iat_lstrcmpA: .long api_lstrcmpA-0x400000
+    .long 0
+.section .idata$6,"aw"
+api_ExitProcess: .word 0
+    .asciz "ExitProcess"
+api_GlobalAlloc: .word 0
+    .asciz "GlobalAlloc"
+api_GlobalLock: .word 0
+    .asciz "GlobalLock"
+api_GlobalUnlock: .word 0
+    .asciz "GlobalUnlock"
+api_GlobalFree: .word 0
+    .asciz "GlobalFree"
+api_LocalAlloc: .word 0
+    .asciz "LocalAlloc"
+api_LocalFree: .word 0
+    .asciz "LocalFree"
+api_GetLastError: .word 0
+    .asciz "GetLastError"
+api_lstrlenA: .word 0
+    .asciz "lstrlenA"
+api_lstrcpynA: .word 0
+    .asciz "lstrcpynA"
+api_lstrcmpA: .word 0
+    .asciz "lstrcmpA"
+.section .idata$7,"aw"
+dll_KERNEL32: .asciz "KERNEL32.DLL"
