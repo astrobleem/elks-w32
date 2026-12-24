@@ -9,6 +9,7 @@
 #include "text-api.h"
 #define TILE_W 116
 #define TILE_H 16
+#define TILE_INPUT (GR_EVENT_MASK_BUTTON_DOWN|GR_EVENT_MASK_BUTTON_UP)
 static GR_WINDOW_ID tile;
 static GR_GC_ID tile_gc;
 static unsigned tile_x,armed;
@@ -45,7 +46,7 @@ unsigned w32_drop_accept(GR_WINDOW_ID parent,unsigned width,int accept)
     GrSetGCUseBackground(tile_gc,GR_FALSE);
     tile=GrNewWindow(parent,tile_x,3,TILE_W,TILE_H,0,WHITE,BLACK);
     if(!tile){remove_tile();return 0;}
-    GrSelectEvents(tile,GR_EVENT_MASK_EXPOSURE|GR_EVENT_MASK_BUTTON_DOWN|GR_EVENT_MASK_BUTTON_UP);
+    GrSelectEvents(tile,GR_EVENT_MASK_EXPOSURE|TILE_INPUT);
     GrMapWindow(tile);GrFlush();GrGetWindowInfo(tile,&info);
     if(info.wid!=tile||info.parent!=parent||!info.mapped||info.width!=TILE_W||info.height!=TILE_H){
         remove_tile();return 0;
@@ -54,6 +55,15 @@ unsigned w32_drop_accept(GR_WINDOW_ID parent,unsigned width,int accept)
 }
 void w32_drop_close(void){remove_tile();w32_drop_reset();}
 void w32_drop_cancel(void){if(armed){armed=0;draw();}}
+int w32_drop_input(int enabled)
+{
+    GR_WINDOW_INFO info;
+    GR_EVENT_MASK mask=GR_EVENT_MASK_EXPOSURE|(enabled?TILE_INPUT:0);
+    if(!tile)return 1;
+    if(!enabled)w32_drop_cancel();
+    GrSelectEvents(tile,mask);GrFlush();GrGetWindowInfo(tile,&info);
+    return info.wid==tile&&info.eventmask==mask;
+}
 unsigned w32_drop_title_limit(void){return tile?tile_x:0;}
 int w32_drop_event(const GR_EVENT *ev,GR_WINDOW_ID parent,GR_WINDOW_ID edit,
                    unsigned top,unsigned blocked,unsigned *serial)

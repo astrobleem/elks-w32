@@ -68,14 +68,44 @@ PatBlt: jmp *iat_PatBlt
 DeleteObject: jmp *iat_DeleteObject
 .globl DeleteDC
 DeleteDC: jmp *iat_DeleteDC
+#ifdef OWNER_ENABLE
+.globl GetLastError
+GetLastError: jmp *iat_GetLastError
+.globl EnableWindow
+EnableWindow: jmp *iat_EnableWindow
+.globl GetFocus
+GetFocus: jmp *iat_GetFocus
+.globl SetFocus
+SetFocus: jmp *iat_SetFocus
+.globl SetForegroundWindow
+SetForegroundWindow: jmp *iat_SetForegroundWindow
+.globl SendMessageA
+SendMessageA: jmp *iat_SendMessageA
+.globl GetWindowTextA
+GetWindowTextA: jmp *iat_GetWindowTextA
+#endif
+#ifdef OWNER_DROP
+.globl DragAcceptFiles
+DragAcceptFiles: jmp *iat_DragAcceptFiles
+.globl DragQueryFileA
+DragQueryFileA: jmp *iat_DragQueryFileA
+.globl DragFinish
+DragFinish: jmp *iat_DragFinish
+#endif
 .section .idata$2,"aw"
     .long ilt_KERNEL32-0x400000,0,0,dll_KERNEL32-0x400000,iat_KERNEL32-0x400000
     .long ilt_USER32-0x400000,0,0,dll_USER32-0x400000,iat_USER32-0x400000
     .long ilt_GDI32-0x400000,0,0,dll_GDI32-0x400000,iat_GDI32-0x400000
+#ifdef OWNER_DROP
+    .long ilt_SHELL32-0x400000,0,0,dll_SHELL32-0x400000,iat_SHELL32-0x400000
+#endif
 .section .idata$4,"aw"
 ilt_KERNEL32:
     .long api_ExitProcess-0x400000
     .long api_GetModuleHandleA-0x400000
+#ifdef OWNER_ENABLE
+    .long api_GetLastError-0x400000
+#endif
     .long 0
 ilt_USER32:
     .long api_RegisterClassA-0x400000
@@ -98,6 +128,14 @@ ilt_USER32:
     .long api_DestroyWindow-0x400000
     .long api_PostQuitMessage-0x400000
     .long api_DefWindowProcA-0x400000
+#ifdef OWNER_ENABLE
+    .long api_EnableWindow-0x400000
+    .long api_GetFocus-0x400000
+    .long api_SetFocus-0x400000
+    .long api_SetForegroundWindow-0x400000
+    .long api_SendMessageA-0x400000
+    .long api_GetWindowTextA-0x400000
+#endif
     .long 0
 ilt_GDI32:
     .long api_CreateDCA-0x400000
@@ -113,6 +151,13 @@ ilt_GDI32:
     .long api_DeleteObject-0x400000
     .long api_DeleteDC-0x400000
     .long 0
+#ifdef OWNER_DROP
+ilt_SHELL32:
+    .long api_DragAcceptFiles-0x400000
+    .long api_DragQueryFileA-0x400000
+    .long api_DragFinish-0x400000
+    .long 0
+#endif
 .section .idata$5,"aw"
 .globl iat_PeekMessageA
 .globl iat_IsDialogMessageA
@@ -121,6 +166,9 @@ ilt_GDI32:
 iat_KERNEL32:
 iat_ExitProcess: .long api_ExitProcess-0x400000
 iat_GetModuleHandleA: .long api_GetModuleHandleA-0x400000
+#ifdef OWNER_ENABLE
+iat_GetLastError: .long api_GetLastError-0x400000
+#endif
     .long 0
 iat_USER32:
 iat_RegisterClassA: .long api_RegisterClassA-0x400000
@@ -143,6 +191,14 @@ iat_EndPaint: .long api_EndPaint-0x400000
 iat_DestroyWindow: .long api_DestroyWindow-0x400000
 iat_PostQuitMessage: .long api_PostQuitMessage-0x400000
 iat_DefWindowProcA: .long api_DefWindowProcA-0x400000
+#ifdef OWNER_ENABLE
+iat_EnableWindow: .long api_EnableWindow-0x400000
+iat_GetFocus: .long api_GetFocus-0x400000
+iat_SetFocus: .long api_SetFocus-0x400000
+iat_SetForegroundWindow: .long api_SetForegroundWindow-0x400000
+iat_SendMessageA: .long api_SendMessageA-0x400000
+iat_GetWindowTextA: .long api_GetWindowTextA-0x400000
+#endif
     .long 0
 iat_GDI32:
 iat_CreateDCA: .long api_CreateDCA-0x400000
@@ -158,7 +214,31 @@ iat_PatBlt: .long api_PatBlt-0x400000
 iat_DeleteObject: .long api_DeleteObject-0x400000
 iat_DeleteDC: .long api_DeleteDC-0x400000
     .long 0
+#ifdef OWNER_DROP
+iat_SHELL32:
+iat_DragAcceptFiles: .long api_DragAcceptFiles-0x400000
+iat_DragQueryFileA: .long api_DragQueryFileA-0x400000
+iat_DragFinish: .long api_DragFinish-0x400000
+    .long 0
+#endif
 .section .idata$6,"aw"
+#ifdef OWNER_ENABLE
+api_GetLastError: .word 0
+    .asciz "GetLastError"
+api_EnableWindow: .word 0
+    .asciz "EnableWindow"
+api_GetFocus: .word 0
+    .asciz "GetFocus"
+api_SetFocus: .word 0
+    .asciz "SetFocus"
+api_SetForegroundWindow: .word 0
+    .asciz "SetForegroundWindow"
+api_SendMessageA: .word 0
+    .asciz "SendMessageA"
+api_GetWindowTextA: .word 0
+    .asciz "GetWindowTextA"
+#endif
+
 api_ExitProcess: .word 0
     .asciz "ExitProcess"
 api_GetModuleHandleA: .word 0
@@ -227,7 +307,18 @@ api_DeleteObject: .word 0
     .asciz "DeleteObject"
 api_DeleteDC: .word 0
     .asciz "DeleteDC"
+#ifdef OWNER_DROP
+api_DragAcceptFiles: .word 0
+    .asciz "DragAcceptFiles"
+api_DragQueryFileA: .word 0
+    .asciz "DragQueryFileA"
+api_DragFinish: .word 0
+    .asciz "DragFinish"
+#endif
 .section .idata$7,"aw"
 dll_KERNEL32: .asciz "KERNEL32.DLL"
 dll_USER32: .asciz "USER32.DLL"
 dll_GDI32: .asciz "GDI32.DLL"
+#ifdef OWNER_DROP
+dll_SHELL32: .asciz "SHELL32.DLL"
+#endif

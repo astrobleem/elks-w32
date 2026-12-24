@@ -22,12 +22,16 @@ static struct w32_menu *active_menu;
 static struct w32_edit *active_edit;
 static GR_WINDOW_ID edit_window;
 static unsigned edit_cols,edit_rows,edit_cellw,edit_cellh,edit_viewx,edit_viewy;
-static unsigned focus_before_popup,close_disabled;
+static unsigned focus_before_popup,close_disabled,main_disabled,disabled_focus;
+#define OWNER_INPUT (GR_EVENT_MASK_KEY_DOWN|GR_EVENT_MASK_KEY_UP|GR_EVENT_MASK_BUTTON_UP|GR_EVENT_MASK_CLOSE_REQ)
+#define EDIT_INPUT (GR_EVENT_MASK_BUTTON_DOWN|GR_EVENT_MASK_BUTTON_UP|GR_EVENT_MASK_KEY_DOWN|GR_EVENT_MASK_KEY_UP)
+#define EDIT_PAINT (GR_EVENT_MASK_EXPOSURE|GR_EVENT_MASK_FOCUS_IN|GR_EVENT_MASK_FOCUS_OUT)
 static GR_WINDOW_ID popup_window;
 static int popup_index=-1,pending_popup=-1,menu_x[MENU_TOP_MAX+1u],popup_w[MENU_TOP_MAX];
 static int client_top=22;
 #define CLIENT_TOP client_top
 static void menu_close_popup(void);
+static void draw_close_button(void);
 #else
 #define CLIENT_TOP 22
 #endif
@@ -263,6 +267,9 @@ int w32_window_show(void)
     GR_WINDOW_INFO info;
     if(!win)return 0;
     GrMapWindow(win);
+#if defined(W32_ELKS_WIDE) && defined(W32_NANOX)
+    if(!main_disabled)
+#endif
     GrSetFocus(win);
     GrFlush();GrGetWindowInfo(win,&info);
 #if defined(W32_ELKS_WIDE) && defined(W32_NANOX)
@@ -319,7 +326,7 @@ int w32_window_cursor_kind(unsigned kind)
 unsigned w32_window_focus(void)
 {
     GR_WINDOW_ID focused;
-    if(!win)return 0;
+    if(!win||main_disabled)return 0;
     focused=GrGetFocus();
     if(edit_window&&focused==edit_window){
         if(active_edit&&active_edit->enabled)return EDIT_HWND;
@@ -336,7 +343,7 @@ int w32_window_foreground(void)
 {
     GR_WINDOW_INFO own,root;
     GR_WINDOW_ID focus,wanted;
-    if(!win||popup_window||pending_popup>=0)return 0;
+    if(!win||main_disabled||popup_window||pending_popup>=0)return 0;
     GrGetWindowInfo(win,&own);
     if(own.wid!=win||own.parent!=GR_ROOT_WINDOW_ID||!own.mapped||
        !own.realized||own.inputonly)return 0;
@@ -356,7 +363,7 @@ int w32_window_cursor_position(int *x,int *y)
 {
     GR_WINDOW_ID focus;
     GR_SCREEN_INFO si;
-    if(!win||popup_window||pending_popup>=0)return 0;
+    if(!win||main_disabled||popup_window||pending_popup>=0)return 0;
     focus=GrGetFocus();
     if(focus!=win&&(!edit_window||focus!=edit_window||!active_edit||!active_edit->enabled))return 0;
     si.cols=si.rows=0;si.xpos=si.ypos=-1;
@@ -409,11 +416,75 @@ static void edit_click(int x,int y)
 int w32_window_set_focus(unsigned wanted)
 {
     GR_WINDOW_ID w;
-    if(!win||(wanted!=1u&&(wanted!=EDIT_HWND||!edit_window||!active_edit||!active_edit->enabled)))return 0;
+    if(!win||main_disabled||(wanted!=1u&&(wanted!=EDIT_HWND||!edit_window||!active_edit||!active_edit->enabled)))return 0;
     w=wanted==EDIT_HWND?edit_window:win;
     GrSetFocus(w);GrFlush();
     if(GrGetFocus()!=w)return 0;
-    w32_edit_redraw();return 1;
+    disabled_focus=0;w32_edit_redraw();return 1;
+}
+/* Only the exact Nano-X resources created by this runtime. Retain all
+ * other window properties, set the actual no-focus bit and input event
+ * selection, and verify both through the server before reporting success. */
+static int owner_input(GR_WINDOW_ID wid,GR_EVENT_MASK paint,GR_EVENT_MASK input,int enabled)
+{
+    GR_WINDOW_INFO info;
+    GR_WM_PROPERTIES prop;
+    if(!wid)return 1;
+    GrGetWindowInfo(wid,&info);if(info.wid!=wid)return 0;
+    memset(&prop,0,sizeof prop);prop.flags=GR_WM_FLAGS_PROPS;
+    prop.props=enabled?info.props&~GR_WM_PROPS_NOFOCUS:info.props|GR_WM_PROPS_NOFOCUS;
+    GrSetWMProperties(wid,&prop);
+    GrSelectEvents(wid,paint|(enabled?input:0));
+    GrFlush();GrGetWindowInfo(wid,&info);
+    return info.wid==wid&&info.props==prop.props&&info.eventmask==(paint|(enabled?input:0));
+}
+static int owned_input(int enabled)
+{
+    /* Evaluate all three even if one fails, so a rollback checks every
+       owned resource instead of leaving an ambiguous partial transition. */
+    int a=owner_input(win,GR_EVENT_MASK_EXPOSURE,OWNER_INPUT,enabled);
+    int b=owner_input(edit_window,EDIT_PAINT,EDIT_INPUT,enabled);
+    int d=w32_drop_input(enabled);
+    return a&&b&&d;
+}
+int w32_window_input_enabled(void){return win&&!main_disabled;}
+int w32_window_return_focus(void)
+{
+    unsigned wanted=disabled_focus;
+    if(main_disabled)return 1;
+    return w32_window_set_focus(wanted==EDIT_HWND&&active_edit&&active_edit->enabled?EDIT_HWND:1u);
+}
+int w32_window_enable(int enabled)
+{
+    unsigned before=0;
+    if(!win)return 0;
+    enabled=enabled!=0;
+    if(enabled==!main_disabled)return 1;
+    if(!enabled){
+        menu_close_popup();w32_drop_cancel();before=w32_window_focus();
+    }
+    if(!owned_input(enabled)){
+        if(!owned_input(!enabled))return -1;
+        return 0;
+    }
+    if(!enabled&&before){
+        GrSetFocus(GR_ROOT_WINDOW_ID);GrFlush();
+        if(GrGetFocus()!=GR_ROOT_WINDOW_ID){
+            if(!owned_input(1)||!w32_window_set_focus(before))return -1;
+            return 0;
+        }
+    }
+    main_disabled=!enabled;
+    if(!enabled)disabled_focus=before;
+    else if(!w32_dialog_visible()){
+        if(disabled_focus&&GrGetFocus()==GR_ROOT_WINDOW_ID){
+            if(!w32_window_return_focus())return -1;
+        }else disabled_focus=0;
+    }
+    /* Repaint only the owned client chrome and caret; independent child
+       enabled state and contents are intentionally not changed. */
+    w32_gdi_font(0);use_background(0);draw_close_button();
+    w32_edit_redraw();GrFlush();return 1;
 }
 void w32_edit_redraw(void)
 {
@@ -475,7 +546,7 @@ int w32_edit_open(struct w32_edit *model,int x,int y,int w,int h)
 {
     struct w32_text_metrics m;
     GR_WINDOW_INFO info;
-    if(edit_window||!win||!model||x<0||y<0||w<48||h<22||
+    if(edit_window||!win||main_disabled||!model||x<0||y<0||w<48||h<22||
        x+w>ww-4||y+h>wh-2-CLIENT_TOP||!w32_gdi_text_metrics(1,&m)||
        !m.maximum||!m.height)return 0;
     edit_cellw=m.maximum;edit_cellh=m.height;
@@ -488,9 +559,7 @@ int w32_edit_open(struct w32_edit *model,int x,int y,int w,int h)
     if(!ibeam_cursor)ibeam_cursor=GrNewCursor(16,16,7,7,WHITE,BLACK,ibeam_bits,ibeam_bits);
     if(!ibeam_cursor){w32_edit_close();return 0;}
     GrSetWindowCursor(edit_window,ibeam_cursor);
-    GrSelectEvents(edit_window,GR_EVENT_MASK_EXPOSURE|GR_EVENT_MASK_BUTTON_DOWN|
-                    GR_EVENT_MASK_BUTTON_UP|GR_EVENT_MASK_KEY_DOWN|GR_EVENT_MASK_KEY_UP|
-                    GR_EVENT_MASK_FOCUS_IN|GR_EVENT_MASK_FOCUS_OUT);
+    GrSelectEvents(edit_window,EDIT_PAINT|EDIT_INPUT);
     GrMapWindow(edit_window);GrFlush();GrGetWindowInfo(edit_window,&info);
     if(info.wid!=edit_window||!info.mapped){w32_edit_close();return 0;}
     return 1;
@@ -677,7 +746,7 @@ int w32_window_event(unsigned *msg, unsigned *key, unsigned *character)
 #if defined(W32_ELKS_WIDE) && defined(W32_NANOX)
         {
             int dropped=w32_drop_event(&ev,win,edit_window,CLIENT_TOP,
-                        popup_window||pending_popup>=0||w32_dialog_handle(),key);
+                        main_disabled||popup_window||pending_popup>=0||w32_dialog_handle(),key);
             if(dropped){
                 if(dropped==2){*msg=0x0233u;return 1;}
                 continue;
@@ -700,8 +769,15 @@ int w32_window_event(unsigned *msg, unsigned *key, unsigned *character)
         }
         if(edit_window&&(ev.type==GR_EVENT_TYPE_FOCUS_IN||ev.type==GR_EVENT_TYPE_FOCUS_OUT)&&
            ev.general.wid==edit_window) {
-            if(!active_edit->enabled&&GrGetFocus()==edit_window&&!w32_window_set_focus(1u))return 0;
+            if(!main_disabled&&!active_edit->enabled&&GrGetFocus()==edit_window&&!w32_window_set_focus(1u))return 0;
             w32_edit_redraw();continue;
+        }
+        if(main_disabled){
+            if((ev.type==GR_EVENT_TYPE_BUTTON_DOWN||ev.type==GR_EVENT_TYPE_BUTTON_UP)&&
+               (ev.button.wid==win||ev.button.wid==edit_window))continue;
+            if((ev.type==GR_EVENT_TYPE_KEY_DOWN||ev.type==GR_EVENT_TYPE_KEY_UP)&&
+               (ev.keystroke.wid==win||ev.keystroke.wid==edit_window))continue;
+            if(ev.type==GR_EVENT_TYPE_CLOSE_REQ&&ev.general.wid==win)continue;
         }
         if(edit_window&&!active_edit->enabled&&
            ((ev.type==GR_EVENT_TYPE_BUTTON_DOWN||ev.type==GR_EVENT_TYPE_BUTTON_UP)&&ev.button.wid==edit_window)) {
@@ -814,7 +890,7 @@ int w32_window_event(unsigned *msg, unsigned *key, unsigned *character)
     }
 }
 #if defined(W32_ELKS_WIDE) && defined(W32_NANOX)
-int w32_window_accept_drop(int accept){return w32_drop_accept(win,(unsigned)ww,accept);}
+int w32_window_accept_drop(int accept){return !main_disabled&&w32_drop_accept(win,(unsigned)ww,accept);}
 void w32_window_set_icon(const struct w32_icon *icon){active_icon=icon;}
 /* Classic AND/XOR is composed over our already-painted solid titlebar;
    identical-color runs avoid individual draw requests. */
@@ -834,7 +910,7 @@ static void draw_close_button(void)
 {
     paint_fill(win,ww-20,3,16,16,GR_RGB(192,192,192));
 #if defined(W32_ELKS_WIDE) && defined(W32_NANOX)
-    color(close_disabled?GR_RGB(87,87,87):BLACK);
+    color(close_disabled||main_disabled?GR_RGB(87,87,87):BLACK);
 #else
     color(BLACK);
 #endif
@@ -917,7 +993,7 @@ void w32_window_close(void)
     if(popup_window)GrDestroyWindow(popup_window);
     popup_window=0;popup_index=pending_popup=-1;active_menu=0;active_icon=0;client_top=22;
     if(edit_window)GrDestroyWindow(edit_window);
-    edit_window=0;active_edit=0;focus_before_popup=0;
+    edit_window=0;active_edit=0;focus_before_popup=main_disabled=disabled_focus=0;
 #endif
     if(win)GrDestroyWindow(win);
     if(transparent_cursor)GrDestroyCursor(transparent_cursor);

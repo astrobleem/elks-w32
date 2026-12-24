@@ -6,6 +6,7 @@
 unsigned w32_drop_accept(GR_WINDOW_ID parent,unsigned width,int accept);
 void w32_drop_close(void);
 void w32_drop_cancel(void);
+int w32_drop_input(int enabled);
 unsigned w32_drop_title_limit(void);
 /* Genuine Nano-X button gesture: 0 = unrelated, 1 = consumed, 2 = drop. */
 int w32_drop_event(const GR_EVENT *ev,GR_WINDOW_ID parent,GR_WINDOW_ID edit,

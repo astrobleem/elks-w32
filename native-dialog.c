@@ -300,7 +300,7 @@ void w32_dialog_close(void)
     if(dialog)GrDestroyWindow(dialog);
     if(gc)GrDestroyGC(gc);
     dialog=0;gc=0;shown=token=last_child=last_note=0;entry_item=W32_DLG_ITEMS;memset(&entry,0,sizeof entry);find_mode=find_limit=file_mode=about_mode=0;about_icon=0;find_options=0;memset(control_disabled,0,sizeof control_disabled);
-    if(restore)w32_window_set_focus(1u);
+    if(restore)w32_window_return_focus();
 }
 static int open_model(void)
 {
@@ -455,7 +455,7 @@ int w32_dialog_hide(void)
     if(!shown)return 1;
     GrUnmapWindow(dialog);GrFlush();GrGetWindowInfo(dialog,&g);
     if(g.wid!=dialog||g.mapped)return 0;
-    shown=0;if(restore)w32_window_set_focus(1u);return 1;
+    shown=0;if(restore)w32_window_return_focus();return 1;
 }
 /* A real synchronous owned modal selection on the existing Nano-X
  * server. Owner events are ignored during this modal interaction; the

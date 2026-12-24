@@ -103,7 +103,9 @@ void entry(void)
     cls.hInstance=module=GetModuleHandleA(NULL);need(RegisterClass(&cls)!=0,45);
     w=CreateWindow("EnabledEdit","Owned EDIT enable state",WS_CAPTION|WS_SYSMENU,88,74,280,220,NULL,NULL,module,NULL);
     need(!!w,46);ShowWindow(w,5);need(UpdateWindow(w)&&SetFocus(child)==w,47);
-    need(!EnableWindow(child,TRUE)&&!EnableWindow(w,FALSE)&&GetLastError()==50,48);
+    need(!EnableWindow(child,TRUE),48);
+    need(!EnableWindow(w,FALSE)&&EnableWindow(w,FALSE)&&!GetFocus(),53);
+    need(EnableWindow(w,TRUE)&&!EnableWindow(w,TRUE)&&GetFocus()==child,54);
     need(!EnableWindow(99,TRUE)&&GetLastError()==1400,49);
     item(EM_SETSEL,1,4);sel(1,4);exact("Alpha\r\nBeta",11);
     while(GetMessage(&msg,NULL,0,0)>0){
@@ -111,6 +113,9 @@ void entry(void)
         if(msg.hwnd==child&&msg.message==WM_KEYDOWN){
             if(msg.wParam==0x70u&&phase==0){
                 need(!EnableWindow(child,FALSE)&&EnableWindow(child,FALSE),50);
+                /* Parent reenable cannot independently enable its disabled EDIT. */
+                need(!EnableWindow(w,FALSE)&&EnableWindow(w,FALSE)&&!GetFocus(),55);
+                need(EnableWindow(w,TRUE)&&!EnableWindow(w,TRUE)&&GetFocus()==w,56);
                 disabled(w);sel(1,4);exact("Alpha\r\nBeta",11);
                 phase=1;InvalidateRect(w,NULL,FALSE);
             } else if(msg.wParam==27){

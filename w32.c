@@ -1008,7 +1008,7 @@ static struct post_queue posts;
 static unsigned posted_before_char;
 /* Independent opaque 32-bit values: never addresses used by the host. */
 static U32 parent_user_data,edit_user_data,dialog_proc;
-static unsigned dialog_destroying,modal_active,modal_ending,modal_focus;
+static unsigned dialog_destroying,modal_active,modal_ending,modal_focus,main_enable_busy;
 static U32 modal_result;
 #include "dialog-nx.h"
 #include "find-io.h"
@@ -1168,6 +1168,8 @@ static int is_selected(U32 h)
 #define WM_NCDESTROY 0x82
 #define WM_KEYDOWN 0x100
 #ifdef W32_WIDE_GUI
+#define WM_ENABLE 0x000a
+#define WM_CANCELMODE 0x001f
 #define WM_KEYUP 0x101
 #define WM_SYSKEYDOWN 0x104
 #define WM_SYSKEYUP 0x105
@@ -1197,7 +1199,7 @@ static void close_window(void)
     last_mods=pending_char_message=last_hwnd=pending_char_hwnd=pending_char_mods=0;
     posts.head=posts.count=posted_before_char=0;
     class_menu.count=0;edit_live=edit_ever=0;edit_undo_clear();sysmenu_reset();
-    parent_user_data=edit_user_data=dialog_proc=0;dialog_destroying=modal_active=modal_ending=modal_focus=0;modal_result=0;w32_find_clear();
+    parent_user_data=edit_user_data=dialog_proc=0;dialog_destroying=modal_active=modal_ending=modal_focus=main_enable_busy=0;modal_result=0;w32_find_clear();
 #endif
     painting = 0; timer_period=0;common_live=display_dc_live=0;
     memdc_live=bitmap_live=bitmapw=bitmaph=bitmap_mono=0;
@@ -1205,7 +1207,7 @@ static void close_window(void)
 }
 enum continuation { CB_DISPATCH, CB_NCCREATE, CB_CREATE, CB_SIZE, CB_SHOWSIZE, CB_UPDATE, CB_DEFAULT_CLOSE, CB_DESTROY, CB_NCDESTROY
 #ifdef W32_WIDE_GUI
-    , CB_ACCEL, CB_EDIT_UPDATE, CB_EDIT_CHANGE, CB_EDIT_LIMIT, CB_DLG_INIT, CB_DLG_ROUTE, CB_DLG_DISPATCH, CB_DLG_DESTROY, CB_DLG_NCDESTROY, CB_DLG_EDIT_UPDATE, CB_FIND_OWNER_CLOSE, CB_MODAL_INIT, CB_MODAL_ROUTE, CB_MODAL_UPDATE, CB_PRINT_END
+    , CB_ACCEL, CB_EDIT_UPDATE, CB_EDIT_CHANGE, CB_EDIT_LIMIT, CB_DLG_INIT, CB_DLG_ROUTE, CB_DLG_DISPATCH, CB_DLG_DESTROY, CB_DLG_NCDESTROY, CB_DLG_EDIT_UPDATE, CB_FIND_OWNER_CLOSE, CB_MODAL_INIT, CB_MODAL_ROUTE, CB_MODAL_UPDATE, CB_PRINT_END, CB_MAIN_CANCEL, CB_MAIN_ENABLE
 #endif
 };
 
@@ -1232,6 +1234,26 @@ static int start_callback(struct cpu *c,unsigned mode,U32 msg,U32 wp,U32 lp)
     return start_owned_callback(c,window_proc,HWND_ONE,mode,msg,wp,lp);
 }
 #ifdef W32_WIDE_GUI
+/* Synchronous owned-window EnableWindow notification sequence. No other
+ * window token or procedure receives a callback and no focus on arbitrary
+ * windows is exposed. The transition remains busy across notification. */
+static const char *main_enable_change(struct cpu *c,unsigned enabled)
+{
+    int k;
+    if(!window_live||!visible||iconic||destroying||painting||common_live||modal_active||dialog_destroying||dispatchable){
+        main_enable_busy=0;local_last_error=50;c->r[0]=0;return 0;
+    }
+    k=w32_window_enable(enabled);
+    if(k<0)return "Nano-X owner input rollback or focus could not be verified";
+    if(!k){main_enable_busy=0;local_last_error=31;c->r[0]=0;return 0;}
+    if(!enabled){
+        if(last_hwnd==HWND_ONE||last_hwnd==EDIT_HWND)last_char=0;
+        if(pending_char&&(pending_char_hwnd==HWND_ONE||pending_char_hwnd==EDIT_HWND))
+            pending_char=pending_char_message=pending_char_hwnd=pending_char_mods=posted_before_char=0;
+    }
+    if(!start_callback(c,CB_MAIN_ENABLE,WM_ENABLE,enabled,0))return "cannot notify owned window enable";
+    c->frames[c->depth-1u].value=enabled;return 0;
+}
 /* ABORTPROC is a two-argument guest stdcall procedure. The only resume
  * target is our existing interpreted sentinel; the printer is suspended
  * until the decision returns, and no native function pointer is called. */
@@ -1344,6 +1366,10 @@ static const char *finish_callback(struct cpu *c)
         c->r[0] = 1;
         break;
 #ifdef W32_WIDE_GUI
+    case CB_MAIN_CANCEL:
+        return main_enable_change(c,0);
+    case CB_MAIN_ENABLE:
+        main_enable_busy=0;c->r[0]=frame.value;break;
     case CB_PRINT_END:
         {
             U32 arg=frame.value;
@@ -1694,7 +1720,7 @@ dialog_edit_message:
         return 0;
     case API_TRANSLATEACCEL:
         c->r[0]=0;
-        if(!w32_accel_known(a[1])||!owned_shown)return 0;
+        if(!w32_accel_known(a[1])||!owned_shown||!w32_window_input_enabled())return 0;
         p=GUI_IN(a[2],28);
         if(!p||!dispatchable||c->depth||r32(p)!=last_hwnd||r32(p+4)!=last_msg||
            r32(p+8)!=last_wp||r32(p+12)!=last_lp)return "invalid TranslateAcceleratorA message";
@@ -1909,7 +1935,7 @@ dialog_edit_message:
             return 0;
         }
         if(modal_active)return 0;
-        if(owned_edit&&!edit.enabled){local_last_error=87;return 0;}
+        if((owned_edit&&!edit.enabled)||((owned_edit||owned_main)&&!w32_window_input_enabled())){local_last_error=87;return 0;}
         if(!shown_main||
            (!is_main&&!owned_edit))return 0;
         n=w32_window_focus();
@@ -2091,6 +2117,9 @@ dialog_edit_message:
         }
 #endif
         if(!owned_main||painting||common_live||
+#ifdef W32_WIDE_GUI
+           !w32_window_input_enabled()||
+#endif
            (a[1]!=5&&a[1]!=6&&a[1]!=9))return "unsupported ShowWindow";
         i=visible;c->r[0]=i;
         if(a[1]==6) {
@@ -2385,7 +2414,15 @@ dialog_edit_message:
 #ifdef W32_WIDE_GUI
     case API_ENABLEWINDOW:
         c->r[0]=0;
-        if(owned_main){local_last_error=50;return 0;}
+        if(owned_main){
+            if(!shown_main||painting||common_live||modal_active||dialog_destroying||dispatchable||
+               main_enable_busy||c->depth==MAX_CALLBACKS){local_last_error=50;return 0;}
+            n=!w32_window_input_enabled();
+            if(n==(a[1]==0)){c->r[0]=n;return 0;}
+            main_enable_busy=1;
+            if(a[1])return main_enable_change(c,1);
+            return start_callback(c,CB_MAIN_CANCEL,WM_CANCELMODE,0,0)?0:"cannot notify owned window cancel mode";
+        }
         if(!window_live||!edit_live||destroying||!is_edit){local_last_error=1400;return 0;}
         n=!edit.enabled;pen=w32_edit_enable(a[1]!=0);
         if(pen<0)return "Nano-X EDIT enable rollback could not be verified";
