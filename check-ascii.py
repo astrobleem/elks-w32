@@ -15,7 +15,10 @@ for path,code,expected in (
     ('datefmt.exe',76,'ExitProcess(76)'),
     ('datefin.exe',127,'invalid date/time SYSTEMTIME span'),
     ('datefout.exe',127,'invalid date/time destination or overlap'),
+    ('locale.exe',77,'ExitProcess(77)'),
+    ('locout.exe',127,'invalid locale information destination'),
+    ('locro.exe',127,'invalid locale information destination'),
 ):
     r=subprocess.run([runner,path],capture_output=True,text=True,timeout=5)
     assert r.returncode==code and expected in r.stdout+r.stderr,(path,r)
-print('13 bounded ASCII utility checks passed')
+print('16 bounded ASCII utility checks passed')

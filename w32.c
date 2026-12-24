@@ -78,7 +78,7 @@ enum { API_EXIT, API_MESSAGE, API_MODULE, API_REGISTER, API_CREATE,
        API_SCREENTOCLIENT, API_CHILDFROMPOINT, API_LASTPOPUP, API_MOVEWINDOW, API_ENABLEWINDOW,
 #endif
        API_CHARNEXT, API_CHARPREV, API_STRCPYN, API_STRCMPI, API_STRCAT,
-       API_FILETITLE, API_DATEFORMAT, API_TIMEFORMAT,
+       API_FILETITLE, API_DATEFORMAT, API_TIMEFORMAT, API_LOCALEINFO,
        API_COUNT };
 typedef char api_tokens_disjoint[(4uL*API_COUNT<CALLBACK_RETURN-SERVICE_TOKEN)?1:-1];
 static struct api { const char *dll; const char *name; unsigned argc; U32 iat; } apis[API_COUNT] = {
@@ -187,7 +187,8 @@ static struct api { const char *dll; const char *name; unsigned argc; U32 iat; }
     {"KERNEL32.DLL","lstrcatA",2,0},
     {"COMDLG32.DLL","GetFileTitleA",3,0},
     {"KERNEL32.DLL","GetDateFormatA",6,0},
-    {"KERNEL32.DLL","GetTimeFormatA",6,0}
+    {"KERNEL32.DLL","GetTimeFormatA",6,0},
+    {"KERNEL32.DLL","GetLocaleInfoA",4,0}
 #endif
 };
 #define P_EXEC 0x20000000uL
@@ -781,7 +782,9 @@ static const char *datetime_api(unsigned api,U32 *a,U32 *result)
         flags=(unsigned)(a[1]&15uL);
         if(!is_time){
             if(flags==3u)return datetime_fail(1004);
-            strcpy((char *)pattern,flags==2u?"dddd, MMMM d, yyyy":"M/d/yyyy");
+            strcpy((char *)pattern,flags==2u?en_us_longdate:en_us_shortdate);
+        } else if(!flags) {
+            strcpy((char *)pattern,en_us_timeformat);
         } else {
             pattern[0]=(flags&8u)?'H':'h';n=1;
             if(!(flags&1u)){memcpy(pattern+n,":mm",3);n+=3;
@@ -797,6 +800,24 @@ static const char *datetime_api(unsigned api,U32 *a,U32 *result)
     if(!ascii_span(a[4],required,P_WRITE)||overlaps(a[4],required,a[2],16)||
        (a[3]&&overlaps(a[4],required,a[3],n+1u))||
        !ascii_write(a[4],out,required))return "invalid date/time destination or overlap";
+    *result=required;return 0;
+}
+/* Text-only explicit en-US date/time metadata; no host locale, numeric
+   return mode, user overrides, or other locale fields. */
+static const char *locale_api(U32 *a,U32 *result)
+{
+    U8 out[DATE_TEXT_CAP];
+    unsigned required;
+    *result=0;
+    if(a[0]!=0x0409u||a[3]>0x7fffffffuL)return datetime_fail(87);
+    if(a[1]&~0x8000ffffuL)return datetime_fail(1004);
+    required=date_locale_text((unsigned)(a[1]&0xffffuL),(char *)out);
+    if(!required)return datetime_fail(1004);
+    if(!a[3]){*result=required;return 0;}
+    if(!a[2])return datetime_fail(87);
+    if(a[3]<required)return datetime_fail(122);
+    if(!ascii_span(a[2],required,P_WRITE)||
+       !ascii_write(a[2],out,required))return "invalid locale information destination";
     *result=required;return 0;
 }
 static const char *string_api(unsigned api,U32 *a,U32 *result)
@@ -2703,6 +2724,7 @@ static const char *run_pe(U32 *result)
                     error=ascii_api(api,args,&c.r[0]);
                 else if(api==API_FILETITLE)error=file_title_api(args,&c.r[0]);
                 else if(api==API_DATEFORMAT||api==API_TIMEFORMAT)error=datetime_api(api,args,&c.r[0]);
+                else if(api==API_LOCALEINFO)error=locale_api(args,&c.r[0]);
                 else if(api==API_WSPRINTF)
                     error=format_api(args[0],args[1],lastsp+12u,&c.r[0]);
                 else error=win_api(&c,api,args);

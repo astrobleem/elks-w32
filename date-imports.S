@@ -12,6 +12,11 @@ GetDateFormatA:
 .globl GetTimeFormatA
 GetTimeFormatA:
     jmp *iat_GetTimeFormatA
+#ifdef WITH_LOCALE
+.globl GetLocaleInfoA
+GetLocaleInfoA:
+    jmp *iat_GetLocaleInfoA
+#endif
 #ifdef WITH_ERROR
 .globl GetLastError
 GetLastError:
@@ -25,6 +30,9 @@ ilt_KERNEL32:
     .long api_lstrcmpA-0x400000
     .long api_GetDateFormatA-0x400000
     .long api_GetTimeFormatA-0x400000
+#ifdef WITH_LOCALE
+    .long api_GetLocaleInfoA-0x400000
+#endif
 #ifdef WITH_ERROR
     .long api_GetLastError-0x400000
 #endif
@@ -35,6 +43,9 @@ iat_ExitProcess: .long api_ExitProcess-0x400000
 iat_lstrcmpA: .long api_lstrcmpA-0x400000
 iat_GetDateFormatA: .long api_GetDateFormatA-0x400000
 iat_GetTimeFormatA: .long api_GetTimeFormatA-0x400000
+#ifdef WITH_LOCALE
+iat_GetLocaleInfoA: .long api_GetLocaleInfoA-0x400000
+#endif
 #ifdef WITH_ERROR
 iat_GetLastError: .long api_GetLastError-0x400000
 #endif
@@ -48,6 +59,10 @@ api_GetDateFormatA: .word 0
     .asciz "GetDateFormatA"
 api_GetTimeFormatA: .word 0
     .asciz "GetTimeFormatA"
+#ifdef WITH_LOCALE
+api_GetLocaleInfoA: .word 0
+    .asciz "GetLocaleInfoA"
+#endif
 #ifdef WITH_ERROR
 api_GetLastError: .word 0
     .asciz "GetLastError"
