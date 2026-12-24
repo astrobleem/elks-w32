@@ -43,16 +43,16 @@ static unsigned entry_item=W32_DLG_ITEMS;
 static uint8_t font_width[95];
 static struct dlg_rect { unsigned x,y,w,h; } childrect[W32_DLG_ITEMS];
 static uint8_t resource_blob[W32_DLG_RESOURCE_MAX];
-static unsigned scale(unsigned n,unsigned base,unsigned div){return (unsigned)(((uint32_t)n*base+div/2u)/div);}
-static void fill(GR_WINDOW_ID w,unsigned x,unsigned y,unsigned width,unsigned height,GR_COLOR color)
+static __attribute__((noinline)) unsigned scale(unsigned n,unsigned base,unsigned div){return (unsigned)(((uint32_t)n*base+div/2u)/div);}
+static __attribute__((noinline)) void fill(GR_WINDOW_ID w,unsigned x,unsigned y,unsigned width,unsigned height,GR_COLOR color)
 {
     GrSetGCForeground(gc,color);GrFillRect(w,gc,(int)x,(int)y,(int)width,(int)height);
 }
-static void txt(GR_WINDOW_ID w,unsigned x,unsigned y,const char *s,GR_COLOR color)
+static __attribute__((noinline)) void txt(GR_WINDOW_ID w,unsigned x,unsigned y,const char *s,GR_COLOR color)
 {
     GrSetGCForeground(gc,color);GrText(w,gc,(int)x,(int)y,(void*)s,(int)strlen(s),GR_TFASCII|GR_TFTOP);
 }
-static int metrics(const char *s,unsigned *width,unsigned *height)
+static __attribute__((noinline)) int metrics(const char *s,unsigned *width,unsigned *height)
 {
     GR_SIZE x,y,baseline;
     GrGetGCTextSize(gc,(void*)s,(int)strlen(s),GR_TFASCII,&x,&y,&baseline);
@@ -81,7 +81,7 @@ static unsigned effective_default(void)
     }
     return fallback;
 }
-static unsigned entry_width(unsigned first,unsigned last)
+static __attribute__((noinline)) unsigned entry_width(unsigned first,unsigned last)
 {
     unsigned n=0;
     while(first<last)n+=font_width[(unsigned char)entry.text[first++]-32u];
@@ -169,7 +169,7 @@ static int draw_option(unsigned i,unsigned tw,unsigned th)
     }
     return 1;
 }
-static int passive(unsigned i)
+static __attribute__((noinline)) int passive(unsigned i)
 {
     return model.item[i].kind==W32_DLG_STATIC||model.item[i].kind==ABOUT_ICON;
 }
@@ -236,19 +236,19 @@ static int draw_child(unsigned i)
     }
     return 1;
 }
-static int own_info(GR_WINDOW_ID w,GR_WINDOW_ID parent,unsigned x,unsigned y,unsigned width,unsigned height,int mapped)
+static __attribute__((noinline)) int own_info(GR_WINDOW_ID w,GR_WINDOW_ID parent,unsigned x,unsigned y,unsigned width,unsigned height,int mapped)
 {
     GR_WINDOW_INFO g;
     GrGetWindowInfo(w,&g);
     return g.wid==w&&g.parent==parent&&!g.bordersize&&!g.inputonly&&g.x==(int)x&&g.y==(int)y&&
            g.width==(int)width&&g.height==(int)height&&(!mapped||(g.mapped&&g.realized));
 }
-static unsigned child_index(uint32_t handle)
+static __attribute__((noinline)) unsigned child_index(uint32_t handle)
 {
     if(token&&handle>token&&handle<=token+model.count)return (unsigned)(handle-token-1u);
     return W32_DLG_ITEMS;
 }
-static unsigned id_index(uint32_t id)
+static __attribute__((noinline)) unsigned id_index(uint32_t id)
 {
     unsigned i;
     if(token&&id!=65535uL)for(i=0;i<model.count;++i)if(model.item[i].id==id)return i;

@@ -291,9 +291,16 @@ static void w32(U8 *p, U32 x)
     unsigned i;
     for (i = 0; i < 4; ++i, x >>= 8) p[i] = (U8)x;
 }
-static int in_range(U32 at, U32 size, U32 limit)
+/* One exact range predicate, inlined only in the frequently used
+ * interpreter storage path. Cold API/loader calls share the out-of-line
+ * form so the guest extent rule cannot diverge. */
+static inline __attribute__((always_inline)) int in_range_fast(U32 at,U32 size,U32 limit)
 {
-    return at <= limit && size <= limit - at;
+    return at<=limit&&size<=limit-at;
+}
+static __attribute__((noinline)) int in_range(U32 at,U32 size,U32 limit)
+{
+    return in_range_fast(at,size,limit);
 }
 static int overlaps(U32 a, U32 na, U32 b, U32 nb)
 {
@@ -307,6 +314,7 @@ static int read_file(FILE *f, U32 at, U8 *out, unsigned n)
 }
 #ifdef W32_ELKS_WIDE
 #ifdef W32_WIDE_GUI
+#include "wide-copy.h"
 static U8 create_struct[48];
 #define COMMAND_BASE 0x90000100uL
 static U8 command_line[81];
@@ -595,10 +603,23 @@ static int push(U32 *sp, U32 value)
  * A NULL title means "Error", as specified by MessageBoxA.
  */
 #ifdef W32_WIDE_GUI
-#define GUI_STORAGE U8 wire[256]
-#define GUI_IN(addr,n) ((n)<=sizeof wire&&wide_guest_read((addr),wire,(n))?wire:0)
-#define GUI_OUT(addr,n) ((n)<=sizeof wire&&wide_guest_writable((addr),(n))?wire:0)
-#define GUI_COMMIT(addr,n) do { if((n)>sizeof wire||!wide_guest_write((addr),wire,(n)))return "invalid GUI output region"; } while(0)
+#define GUI_WIRE_CAP 256u
+#define GUI_STORAGE U8 wire[GUI_WIRE_CAP]
+static __attribute__((noinline)) U8 *gui_input(U32 addr,U8 *wire,U32 n)
+{
+    return n<=GUI_WIRE_CAP&&wide_guest_read(addr,wire,(unsigned)n)?wire:0;
+}
+static __attribute__((noinline)) U8 *gui_output(U32 addr,U8 *wire,U32 n)
+{
+    return n<=GUI_WIRE_CAP&&wide_guest_writable(addr,(unsigned)n)?wire:0;
+}
+static __attribute__((noinline)) int gui_commit(U32 addr,U8 *wire,U32 n)
+{
+    return n<=GUI_WIRE_CAP&&wide_guest_write(addr,wire,(unsigned)n);
+}
+#define GUI_IN(addr,n) gui_input((addr),wire,(n))
+#define GUI_OUT(addr,n) gui_output((addr),wire,(n))
+#define GUI_COMMIT(addr,n) do { if(!gui_commit((addr),wire,(n)))return "invalid GUI output region"; } while(0)
 #define CODE_CONTAINS(rva) wide_contains((rva),1,P_EXEC,1)
 #else
 #define GUI_STORAGE
@@ -867,7 +888,7 @@ static int put_byte(struct cpu *c,struct operand *o,U32 x)
     *p=(U8)x; return 1;
 #endif
 }
-static void logic_flags(struct cpu *c, U32 x)
+static __attribute__((noinline)) void logic_flags(struct cpu *c, U32 x)
 {
     c->zf = x == 0;
     c->sf = (x >> 31) != 0;
@@ -887,20 +908,20 @@ static void add_flags(struct cpu *c,U32 a,U32 b)
     c->of=(~(a^b)&(a^x))>>31;
     c->cf=x<a;
 }
-static void byte_flags(struct cpu *c,U32 a,U32 b,unsigned sub)
+static __attribute__((noinline)) void byte_flags(struct cpu *c,U32 a,U32 b,unsigned sub)
 {
     U32 x=sub?(a-b)&255u:a&b;
     logic_flags(c,x);c->sf=(x>>7)&1u;
     if(sub){c->cf=a<b;c->of=((a^b)&(a^x))>>7;}
 }
-static U32 imul_flags(struct cpu *c,U32 a,U32 b)
+static __attribute__((noinline)) U32 imul_flags(struct cpu *c,U32 a,U32 b)
 {
     U32 ma=(a>>31)?0uL-a:a,mb=(b>>31)?0uL-b:b;
     U32 limit=((a^b)>>31)?0x80000000uL:0x7fffffffuL;
     c->cf=c->of=mb&&ma>limit/mb;
     return a*b;
 }
-static int shift32(struct cpu *c,U32 a,unsigned kind,unsigned count,U32 *out)
+static __attribute__((noinline)) int shift32(struct cpu *c,U32 a,unsigned kind,unsigned count,U32 *out)
 {
     U32 x;
     if(kind!=4&&kind!=5&&kind!=7)return 0;
@@ -1456,6 +1477,16 @@ dialog_edit_message:
        font and identity mapping. No kerning, spacing overrides or printer DCs. */
     if(api==API_OLDTEXTSIZE)api=API_TEXTSIZE;
 #endif
+    /* a[0] is normalized above and is not reassigned by any switch case.
+       Compare the exact full-width owned tokens once for this API call. */
+    const int is_main=a[0]==HWND_ONE;
+#ifdef W32_WIDE_GUI
+    const int is_edit=a[0]==EDIT_HWND;
+#endif
+    const int live_main=window_live&&!destroying;
+#ifdef W32_WIDE_GUI
+    const int shown_main=live_main&&visible&&!iconic;
+#endif
     switch (api) {
 #ifdef W32_WIDE_GUI
     case API_TABTEXT:
@@ -1535,11 +1566,11 @@ dialog_edit_message:
         c->r[0]=0;
         /* The owned parent remains live through WM_NCDESTROY. A closed
            child or parent is invalid; no lookup outside these two handles. */
-        if(!window_live||(a[0]!=HWND_ONE&&(a[0]!=EDIT_HWND||!edit_live))){
+        if(!window_live||(!is_main&&(!is_edit||!edit_live))){
             local_last_error=1400;return 0;
         }
         if(a[1]!=0xffffffebuL){local_last_error=50;return 0;} /* GWL_USERDATA only */
-        data=a[0]==HWND_ONE?&parent_user_data:&edit_user_data;
+        data=is_main?&parent_user_data:&edit_user_data;
         c->r[0]=*data;
         if(api==API_SETWINDOWLONG)*data=a[2];
         /* Success preserves the previous last-error value, even if the
@@ -1553,7 +1584,7 @@ dialog_edit_message:
         return 0;
     case API_TRANSLATEACCEL:
         c->r[0]=0;
-        if(!w32_accel_known(a[1])||!window_live||!visible||iconic||destroying||a[0]!=HWND_ONE)return 0;
+        if(!w32_accel_known(a[1])||!shown_main||!is_main)return 0;
         p=GUI_IN(a[2],28);
         if(!p||!dispatchable||c->depth||r32(p)!=last_hwnd||r32(p+4)!=last_msg||
            r32(p+8)!=last_wp||r32(p+12)!=last_lp)return "invalid TranslateAcceleratorA message";
@@ -1566,14 +1597,14 @@ dialog_edit_message:
         return start_callback(c,CB_ACCEL,WM_COMMAND,0x10000uL+n,0)?0:"cannot dispatch accelerator command";
     case API_GETTEXT:
         c->r[0]=0;
-        if(!edit_live||a[0]!=EDIT_HWND||!a[2]||a[2]>0x7fffffffuL)return 0;
+        if(!edit_live||!is_edit||!a[2]||a[2]>0x7fffffffuL)return 0;
         n=edit.len;
         if((U32)n>=a[2])n=(unsigned)(a[2]-1uL);
         p=GUI_OUT(a[1],n+1u);if(!p)return "invalid GetWindowTextA output";
         memcpy(p,edit.text,n);p[n]=0;GUI_COMMIT(a[1],n+1u);c->r[0]=n;return 0;
     case API_SETTEXT:
         c->r[0]=0;
-        if(!edit_live||a[0]!=EDIT_HWND)return 0;
+        if(!edit_live||!is_edit)return 0;
         wire[0]=0;
         if(a[1]&&!w32_guest_ansi(a[1],(char *)wire,sizeof wire))return 0;
         if(!edit_replace((const char *)wire))return 0;
@@ -1582,7 +1613,7 @@ dialog_edit_message:
         w32_edit_redraw();c->r[0]=1;return 0;
     case API_OPENCLIP:
         c->r[0]=0;
-        if(a[0]&&(!window_live||destroying||(a[0]!=HWND_ONE&&(a[0]!=EDIT_HWND||!edit_live)))){
+        if(a[0]&&(!live_main||(!is_main&&(!is_edit||!edit_live)))){
             local_last_error=1400;return 0;
         }
         c->r[0]=clipboard_open()!=0;
@@ -1598,7 +1629,7 @@ dialog_edit_message:
         /* Only an interpreter-owned EDIT control and a bounded, synchronous
            message set. Never forward a guest HWND or message to a host OS. */
         c->r[0]=0;
-        if(!edit_live||a[0]!=EDIT_HWND||!window_live||destroying)
+        if(!edit_live||!is_edit||!live_main)
             return "SendMessageA requires the live owned EDIT";
         switch(a[1]) {
         case 0x000cu: /* WM_SETTEXT */
@@ -1689,14 +1720,14 @@ dialog_edit_message:
         }
     case API_FOREGROUND:
         c->r[0]=0;
-        if(window_live&&visible&&!iconic&&!destroying&&!common_live&&
-           !painting&&!modal_active&&a[0]==HWND_ONE)c->r[0]=w32_window_foreground()!=0;
+        if(shown_main&&!common_live&&
+           !painting&&!modal_active&&is_main)c->r[0]=w32_window_foreground()!=0;
         return 0;
     case API_COMMDLGERROR:
         c->r[0]=w32_find_error();return 0;
     case API_SHELLABOUT:
         c->r[0]=0;
-        if(!window_live||!visible||iconic||destroying||painting||common_live||w32_dialog_handle())return 0;
+        if(!shown_main||painting||common_live||w32_dialog_handle())return 0;
         common_live=1;c->r[0]=w32_about_api(a,HWND_ONE);
         common_live=0;paint_pending=paint_erase=1;
         return 0;
@@ -1705,7 +1736,7 @@ dialog_edit_message:
         {
             const char *error;
             c->r[0]=0;
-            if(!window_live||!visible||iconic||destroying||painting||common_live||w32_dialog_handle()){
+            if(!shown_main||painting||common_live||w32_dialog_handle()){
                 w32_find_error_set(W32_FIND_INITIALIZATION);return 0;
             }
             common_live=1;
@@ -1715,7 +1746,7 @@ dialog_edit_message:
         }
     case API_FINDTEXT:
         c->r[0]=0;
-        if(!window_live||!visible||iconic||destroying||painting||common_live||w32_dialog_handle()){
+        if(!shown_main||painting||common_live||w32_dialog_handle()){
             w32_find_error_set(W32_FIND_INITIALIZATION);return 0;
         }
         if(!w32_find_prepare(a[0],HWND_ONE,(char *)wire,&n,&r))return 0;
@@ -1747,7 +1778,7 @@ dialog_edit_message:
         return start_dialog_callback(c,CB_MODAL_INIT,WM_INITDIALOG,w32_dialog_first_focus(),a[4])?0:"cannot initialize modal dialog";
     case API_CREATEDIALOG:
         c->r[0]=0;
-        if(!window_live||destroying||painting||common_live||w32_dialog_handle()||
+        if(!live_main||painting||common_live||w32_dialog_handle()||
            a[0]!=image||!a[1]||a[1]>65535uL||a[2]!=HWND_ONE||a[3]<image||!CODE_CONTAINS(a[3]-image))return 0;
         pen=w32_dialog_open(a[1]);
         if(pen<0)return "invalid or unsupported RT_DIALOG resource";
@@ -1760,41 +1791,41 @@ dialog_edit_message:
         return 0;
     case API_SETFOCUS:
         c->r[0]=0;
-        if(window_live&&!destroying&&!dialog_destroying&&w32_dialog_control_id(a[0])){
+        if(live_main&&!dialog_destroying&&w32_dialog_control_id(a[0])){
             n=w32_dialog_focus();if(!n)n=w32_window_focus();
             if(w32_dialog_set_focus((unsigned)a[0]))c->r[0]=n;
             return 0;
         }
         if(modal_active)return 0;
-        if(edit_live&&a[0]==EDIT_HWND&&!edit.enabled){local_last_error=87;return 0;}
-        if(!window_live||!visible||iconic||destroying||
-           (a[0]!=HWND_ONE&&(a[0]!=EDIT_HWND||!edit_live)))return 0;
+        if(edit_live&&is_edit&&!edit.enabled){local_last_error=87;return 0;}
+        if(!shown_main||
+           (!is_main&&(!is_edit||!edit_live)))return 0;
         n=w32_window_focus();
         if(w32_window_set_focus((unsigned)a[0]))c->r[0]=n;
         return 0;
     case API_GETDLGITEM:
         c->r[0]=0;
-        if(!window_live||destroying||dialog_destroying)return 0;
+        if(!live_main||dialog_destroying)return 0;
         if(w32_dialog_handle()&&a[0]==w32_dialog_handle())c->r[0]=w32_dialog_item(a[1]);
-        else if(a[0]==HWND_ONE&&edit_live&&a[1]==edit.id)c->r[0]=EDIT_HWND;
+        else if(is_main&&edit_live&&a[1]==edit.id)c->r[0]=EDIT_HWND;
         return 0;
     case API_GETID:
-        c->r[0]=edit_live&&a[0]==EDIT_HWND?edit.id:w32_dialog_control_id(a[0]);
+        c->r[0]=edit_live&&is_edit?edit.id:w32_dialog_control_id(a[0]);
         return 0;
     case API_GETSYSMENU:
         c->r[0]=0;
-        if(!window_live||destroying||a[0]!=HWND_ONE)return 0;
+        if(!live_main||!is_main)return 0;
         c->r[0]=sysmenu_get(a[1]!=0);
         if(a[1])w32_window_close_enabled(1);
         return 0;
     case API_GETMENU:
-        c->r[0]=window_live&&a[0]==HWND_ONE&&class_menu.count?MENU_FIRST:0;return 0;
+        c->r[0]=window_live&&is_main&&class_menu.count?MENU_FIRST:0;return 0;
     case API_GETSUBMENU:
         c->r[0]=window_live&&a[0]==MENU_FIRST&&a[1]<class_menu.count?MENU_FIRST+1u+a[1]:0;return 0;
     case API_ENABLEMENU:
     case API_CHECKMENU:
         c->r[0]=0xffffffffuL;
-        if(api==API_ENABLEMENU&&window_live&&!destroying&&sysmenu.handle&&a[0]==sysmenu.handle){
+        if(api==API_ENABLEMENU&&live_main&&sysmenu.handle&&a[0]==sysmenu.handle){
             c->r[0]=sysmenu_enable(a[0],a[1],a[2]);
             if(c->r[0]!=0xffffffffuL)w32_window_close_enabled(!sysmenu.flags);
             return 0;
@@ -1940,14 +1971,14 @@ dialog_edit_message:
         c->r[0]=0;
 #ifdef W32_WIDE_GUI
         if(modal_active)return 0;
-        if(window_live&&!destroying&&!dialog_destroying&&w32_dialog_handle()&&a[0]==w32_dialog_handle()){
+        if(live_main&&!dialog_destroying&&w32_dialog_handle()&&a[0]==w32_dialog_handle()){
             if(a[1]!=0&&a[1]!=5)return "unsupported owned dialog ShowWindow mode";
             c->r[0]=w32_dialog_visible();
             if(!(a[1]?w32_dialog_show():w32_dialog_hide()))return "Nano-X owned dialog visibility failed";
             return 0;
         }
 #endif
-        if(!window_live||a[0]!=HWND_ONE||destroying||painting||common_live||
+        if(!window_live||!is_main||destroying||painting||common_live||
            (a[1]!=5&&a[1]!=6&&a[1]!=9))return "unsupported ShowWindow";
         i=visible;c->r[0]=i;
         if(a[1]==6) {
@@ -1973,15 +2004,15 @@ dialog_edit_message:
         }
         return 0;
     case API_ISICONIC:
-        c->r[0]=window_live&&a[0]==HWND_ONE&&iconic;
+        c->r[0]=window_live&&is_main&&iconic;
         return 0;
     case API_SETCURSOR:
         /* NULL or the runtime default handle, only our own window. */
 #ifdef W32_WIDE_GUI
-        if(!window_live||destroying||(a[0]&&!cursor_known(a[0])))return "unsupported SetCursor";
+        if(!live_main||(a[0]&&!cursor_known(a[0])))return "unsupported SetCursor";
         if(!w32_window_cursor_kind(cursor_kind(a[0])))return "Nano-X cursor assignment failed";
 #else
-        if(!window_live||destroying||(a[0]&&a[0]!=CURSOR_DEFAULT))
+        if(!live_main||(a[0]&&a[0]!=CURSOR_DEFAULT))
             return "unsupported SetCursor";
 #ifdef W32_NANOX
         if(!w32_window_cursor(a[0]==0))return "Nano-X cursor assignment failed";
@@ -1997,7 +2028,7 @@ dialog_edit_message:
         c->r[0]=regmsg_register((const char *)wire,&local_last_error);return 0;
     case API_POSTMESSAGE:
         c->r[0]=0;
-        if(!window_live||destroying||a[0]!=HWND_ONE){local_last_error=1400;return 0;}
+        if(!live_main||!is_main){local_last_error=1400;return 0;}
         if(!post_allowed(a[1],a[2],a[3])){local_last_error=87;return 0;}
         if(!post_push(&posts,a[1],a[2],a[3])){local_last_error=1816;return 0;}
         c->r[0]=1;return 0;
@@ -2113,7 +2144,7 @@ dialog_edit_message:
 #ifdef W32_WIDE_GUI
         if(modal_active)return 0;
 #endif
-        if(!window_live||a[0]!=HWND_ONE||destroying||painting||common_live)return 0;
+        if(!window_live||!is_main||destroying||painting||common_live)return 0;
         c->r[0]=1;
         if(!visible||iconic)return 0;
         next_paint_erase=paint_erase||initial_invalid;
@@ -2177,7 +2208,7 @@ dialog_edit_message:
             "cannot dispatch window message";
     case API_BEGINPAINT:
         p = GUI_OUT(a[1],64);
-        if (!window_live || a[0]!=HWND_ONE || !p || painting || common_live || iconic ||
+        if (!window_live || !is_main || !p || painting || common_live || iconic ||
             !c->depth || c->frames[c->depth-1].msg!=WM_PAINT)
             return "BeginPaint outside WM_PAINT";
         memset(p,0,64); w32(p,DC_ONE); w32(p+16,winw); w32(p+20,winh);GUI_COMMIT(a[1],64);
@@ -2210,7 +2241,7 @@ dialog_edit_message:
             display_dc_live=1;reset_dc(&display_dc);
             c->r[0]=DISPLAY_DC;return 0;
         }
-        if(!window_live||a[0]!=HWND_ONE||destroying||painting||common_live)return 0;
+        if(!window_live||!is_main||destroying||painting||common_live)return 0;
         common_live=1;reset_dc(&screen_dc);c->r[0]=COMMON_DC;
         return 0;
     case API_RELEASEDC:
@@ -2218,7 +2249,7 @@ dialog_edit_message:
         if(!a[0]&&a[1]==DISPLAY_DC&&display_dc_live) {
             display_dc_live=0;c->r[0]=1;return 0;
         }
-        if(a[0]!=HWND_ONE||a[1]!=COMMON_DC||!common_live)return 0;
+        if(!is_main||a[1]!=COMMON_DC||!common_live)return 0;
 #ifdef W32_NANOX
         w32_window_flush();
 #endif
@@ -2226,8 +2257,8 @@ dialog_edit_message:
 #ifdef W32_WIDE_GUI
     case API_ENABLEWINDOW:
         c->r[0]=0;
-        if(window_live&&!destroying&&a[0]==HWND_ONE){local_last_error=50;return 0;}
-        if(!window_live||!edit_live||destroying||a[0]!=EDIT_HWND){local_last_error=1400;return 0;}
+        if(live_main&&is_main){local_last_error=50;return 0;}
+        if(!window_live||!edit_live||destroying||!is_edit){local_last_error=1400;return 0;}
         n=!edit.enabled;pen=w32_edit_enable(a[1]!=0);
         if(pen<0)return "Nano-X EDIT enable rollback could not be verified";
         if(!pen){local_last_error=31;return 0;}
@@ -2244,13 +2275,13 @@ dialog_edit_message:
         /* Only the existing owned EDIT and repaint=TRUE. The parent stays
            fixed, and the child rectangle must remain within its client. */
         if(!window_live||!edit_live||destroying||painting||common_live||iconic||
-           a[0]!=EDIT_HWND||!a[5]||a[1]>winw||a[2]>winh||
+           !is_edit||!a[5]||a[1]>winw||a[2]>winh||
            a[3]<48u||a[4]<22u||a[3]>winw-a[1]||a[4]>winh-a[2])return 0;
         pen=w32_edit_move((int)a[1],(int)a[2],(int)a[3],(int)a[4]);
         if(pen<0)return "Nano-X EDIT move rollback or focus could not be verified";
         c->r[0]=(unsigned)pen;return 0;
     case API_LASTPOPUP:
-        c->r[0]=window_live&&!destroying&&(a[0]==HWND_ONE||(edit_live&&a[0]==EDIT_HWND)||
+        c->r[0]=live_main&&(is_main||(edit_live&&is_edit)||
                           (w32_dialog_handle()&&a[0]==w32_dialog_handle()))?a[0]:0;
         if(c->r[0]==HWND_ONE&&w32_dialog_visible())c->r[0]=w32_dialog_handle();
         return 0;
@@ -2258,7 +2289,7 @@ dialog_edit_message:
         c->r[0]=w32_message_beep(a[0],&local_last_error);return 0;
     case API_GETCURSORPOS:
         c->r[0]=0;
-        if(!window_live||!visible||iconic||destroying||common_live||w32_dialog_handle())return 0;
+        if(!shown_main||common_live||w32_dialog_handle())return 0;
         p=GUI_OUT(a[0],8);if(!p)return 0;
         if(!w32_window_cursor_position(&pen,&brush))return 0;
         w32(p,(unsigned)pen);w32(p+4,(unsigned)brush);GUI_COMMIT(a[0],8);
@@ -2266,7 +2297,7 @@ dialog_edit_message:
     case API_SCREENTOCLIENT:
     case API_CHILDFROMPOINT:
         c->r[0]=0;
-        if(!window_live||destroying||(a[0]!=HWND_ONE&&(a[0]!=EDIT_HWND||!edit_live))||
+        if(!live_main||(!is_main&&(!is_edit||!edit_live))||
            !w32_window_geometry((unsigned)a[0],&g))return 0;
         if(api==API_SCREENTOCLIENT){
             p=GUI_IN(a[1],8);if(!p)return "invalid ScreenToClient POINT";
@@ -2283,7 +2314,7 @@ dialog_edit_message:
            child outer border. A negative LONG is outside either rectangle. */
         if(a[1]>=g.width||a[2]>=g.height)return 0;
         c->r[0]=a[0];
-        if(a[0]==HWND_ONE&&edit_live){
+        if(is_main&&edit_live){
             if(!w32_window_geometry(EDIT_HWND,&child_geometry)||
                child_geometry.outer_x<g.x||child_geometry.outer_y<g.y){c->r[0]=0;return 0;}
             l=child_geometry.outer_x-g.x;t=child_geometry.outer_y-g.y;
@@ -2295,13 +2326,13 @@ dialog_edit_message:
     case API_CLIENTRECT:
         c->r[0]=0;
 #ifdef W32_WIDE_GUI
-        if(edit_live&&a[0]==EDIT_HWND) {
+        if(edit_live&&is_edit) {
             p=GUI_OUT(a[1],16);if(!p)return "invalid EDIT client RECT";
             w32(p,0);w32(p+4,0);w32(p+8,edit.width-2u);w32(p+12,edit.height-2u);
             GUI_COMMIT(a[1],16);c->r[0]=1;return 0;
         }
 #endif
-        if (!window_live || a[0]!=HWND_ONE) return 0;
+        if (!window_live || !is_main) return 0;
         p=GUI_OUT(a[1],16);
         if (!p) return "invalid GetClientRect RECT";
         w32(p,0);w32(p+4,0);w32(p+8,winw);w32(p+12,winh);GUI_COMMIT(a[1],16);
@@ -2397,7 +2428,7 @@ dialog_edit_message:
 #endif
         return 0;
     case API_ENDPAINT:
-        if (!painting || a[0]!=HWND_ONE || a[1]!=painting)
+        if (!painting || !is_main || a[1]!=painting)
             return "unmatched EndPaint";
 #ifdef W32_NANOX
         w32_window_endpaint();
@@ -2406,13 +2437,13 @@ dialog_edit_message:
         c->r[0]=1;
         return 0;
     case API_INVALIDATE:
-        if (!window_live || a[0]!=HWND_ONE || a[1] || a[2]>1 || destroying)
+        if (!window_live || !is_main || a[1] || a[2]>1 || destroying)
             return "only whole-window invalidation supported";
         paint_pending=1;if(a[2])paint_erase=1;
         c->r[0]=1;
         return 0;
     case API_SETTIMER:
-        if (!window_live || a[0]!=HWND_ONE || a[1]!=1 || a[2]<10 ||
+        if (!window_live || !is_main || a[1]!=1 || a[2]<10 ||
             a[2]>5000 || a[3]) return "only one WM_TIMER, no TIMERPROC supported";
 #ifdef W32_NANOX
         c->r[0]=w32_window_settimer((unsigned)a[2])?1u:0u;
@@ -2422,7 +2453,7 @@ dialog_edit_message:
         if (c->r[0]) timer_period=(unsigned)a[2];
         return 0;
     case API_KILLTIMER:
-        if (!window_live || a[0]!=HWND_ONE || a[1]!=1 || !timer_period) {
+        if (!window_live || !is_main || a[1]!=1 || !timer_period) {
             c->r[0]=0; return 0;
         }
 #ifdef W32_NANOX
@@ -2702,7 +2733,7 @@ dialog_edit_message:
 #ifdef W32_WIDE_GUI
         if(modal_active){c->r[0]=0;return 0;}
 #endif
-        if (!window_live || a[0]!=HWND_ONE) return "invalid DefWindowProcA";
+        if (!window_live || !is_main) return "invalid DefWindowProcA";
         if (a[1]==WM_NCCREATE) { c->r[0]=1; return 0; }
         if(a[1]==WM_SYSCOMMAND&&(a[2]&0xfff0u)==SC_CLOSE) {
 #ifdef W32_WIDE_GUI
@@ -2724,12 +2755,12 @@ dialog_edit_message:
             dialog_destroying=1;
             return start_dialog_callback(c,CB_DLG_DESTROY,WM_DESTROY,0,0)?0:"cannot notify owned dialog destruction";
         }
-        if(edit_live&&a[0]==EDIT_HWND) {
+        if(edit_live&&is_edit) {
             if(destroying||painting||common_live)return "invalid DestroyWindow for EDIT";
             w32_edit_close();edit_user_data=0;edit_live=0;edit_undo_clear();c->r[0]=1;return 0;
         }
 #endif
-        if (!window_live || a[0]!=HWND_ONE || destroying || painting || common_live)
+        if (!window_live || !is_main || destroying || painting || common_live)
             return "unsupported DestroyWindow";
         destroying=1;
 #ifdef W32_WIDE_GUI

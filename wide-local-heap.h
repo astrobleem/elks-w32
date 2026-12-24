@@ -37,11 +37,10 @@ static struct local_block *local_region(U32 addr,unsigned n)
 static int local_exchange(U32 addr,U8 *buf,unsigned n,int write)
 {
     struct local_block *b=local_region(addr,n);
-    unsigned i,off;
+    unsigned off;
     if(!b)return 0;
     off=(unsigned)(addr-b->ptr);
-    if(write)for(i=0;i<n;++i)b->native[off+i]=buf[i];
-    else for(i=0;i<n;++i)buf[i]=b->native[off+i];
+    copy_owned_far(b->native+off,buf,n,write);
     return 1;
 }
 static U32 local_allocate(U32 flags,U32 bytes)

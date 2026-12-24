@@ -379,7 +379,7 @@ ascii-large.o: asciitest.c win32.h
 ascii-large.exe: ascii-large.o ascii-imports.o
 	$(LD) -mi386pe $(PEFLAGS) --subsystem console -o $@ $^
 
-globalstatecheck: global-state-check.c wide-global-heap.h
+globalstatecheck: global-state-check.c wide-global-heap.h wide-copy.h
 	$(CC) $(CFLAGS) -o $@ $<
 global-imports.o: global-imports.S
 	$(CC) -m32 -c -o $@ $<

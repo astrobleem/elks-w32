@@ -9,11 +9,12 @@
 #include <fcntl.h>
 #include <errno.h>
 #include "file-io.h"
+#include "file-check.h"
 typedef uint8_t U8;
 typedef uint32_t U32;
 #include "file-model.h"
 #include "profile-model.h"
-#define FILE_DIR "/w32files"
+#define FILE_DIR W32_FILE_DIR
 #define FILE_FD 3
 #define OUTPUT_FD 4
 #define PROFILE_FD 5
@@ -33,21 +34,6 @@ static struct profile_model profile_state;
 /* Zero is the deliberately absent/empty profile. A bad explicit
  * delegation is an error, never treated as a successful missing key. */
 static U32 profile_error;
-static int file_regular(const struct stat *st)
-{
-    return S_ISREG(st->st_mode)&&st->st_nlink==1&&st->st_uid==geteuid()&&
-           !(st->st_mode&(S_IWGRP|S_IWOTH|S_ISUID|S_ISGID))&&st->st_size>=0;
-}
-static int file_same_object(const struct stat *a,const struct stat *b)
-{
-    return a->st_dev==b->st_dev&&a->st_ino==b->st_ino&&a->st_mode==b->st_mode&&
-           a->st_uid==b->st_uid&&a->st_nlink==b->st_nlink;
-}
-static int file_same(const struct stat *a,const struct stat *b)
-{
-    return file_same_object(a,b)&&a->st_size==b->st_size&&
-           a->st_mtime==b->st_mtime&&a->st_ctime==b->st_ctime;
-}
 /* The operator may supply only read-only descriptor 5 for this fixed
  * guest-system profile. The interpreter never opens a profile pathname. */
 static void profile_prepare(int enabled)
@@ -55,24 +41,21 @@ static void profile_prepare(int enabled)
     const char *opt=getenv("W32PROFILE");
     struct stat dir,entry,fd,after;
     unsigned n,done=0;
-    int flags,got,accepted=0;
+    int got,accepted=0;
     if(!opt||!*opt)return;
     profile_error=5u;
     /* A designated descriptor is never inherited by Nano-X. */
     if(fcntl(PROFILE_FD,F_SETFD,FD_CLOEXEC)<0){close(PROFILE_FD);return;}
     if(!enabled)goto done;
     if(strcmp(opt,"WIN.INI")){profile_error=123u;goto done;}
-    if(lstat(FILE_DIR,&dir)<0||!S_ISDIR(dir.st_mode)||dir.st_uid!=geteuid()||
-       (dir.st_mode&0777u)!=0700u)goto done;
+    if(!w32_file_directory(&dir))goto done;
     if(lstat(FILE_DIR "/WIN.INI",&entry)<0){
         if(errno==ENOENT)profile_error=2u;
         goto done;
     }
-    if(!file_regular(&entry)||entry.st_dev!=dir.st_dev)goto done;
+    if(!w32_file_regular(&entry)||entry.st_dev!=dir.st_dev)goto done;
     if((U32)entry.st_size>PROFILE_CAP){profile_error=223u;goto done;}
-    flags=fcntl(PROFILE_FD,F_GETFL);
-    if(flags<0||(flags&O_ACCMODE)!=O_RDONLY||fstat(PROFILE_FD,&fd)<0||
-       !file_regular(&fd)||!file_same(&entry,&fd))goto done;
+    if(!w32_read_descriptor(PROFILE_FD,&entry,&fd))goto done;
     n=(unsigned)fd.st_size;
     profile_error=30u;
     if(lseek(PROFILE_FD,0,SEEK_SET)!=0)goto done;
@@ -81,7 +64,7 @@ static void profile_prepare(int enabled)
         if(got<=0||(unsigned)got>n-done)goto done;
         done+=(unsigned)got;
     }
-    if(fstat(PROFILE_FD,&after)<0||!file_regular(&after)||!file_same(&fd,&after))goto done;
+    if(!w32_descriptor_matches(PROFILE_FD,&fd,&after))goto done;
     profile_error=13u;
     if(!profile_parse(&profile_state,profile_source,n))goto done;
     accepted=1;profile_error=0;
@@ -125,28 +108,24 @@ static void file_prepare(void)
     const char *name=getenv("W32FILE");
     char path[sizeof FILE_DIR+FILE_NAME_CAP+1u];
     struct stat dir,entry,fd;
-    int flags;
     if(!name||!*name)return;
     /* A designated descriptor must not reach a subsequently launched
        Nano-X child even when the name or capability metadata is rejected. */
     if(fcntl(FILE_FD,F_SETFD,FD_CLOEXEC)<0)return;
     if(!file_name_valid(name)){file_error=123u;return;}
     strcpy(file_authorized,name);
-    if(lstat(FILE_DIR,&dir)<0||!S_ISDIR(dir.st_mode)||dir.st_uid!=geteuid()||
-       (dir.st_mode&0777u)!=0700u)return;
+    if(!w32_file_directory(&dir))return;
     strcpy(path,FILE_DIR "/");strcat(path,name);
     if(lstat(path,&entry)<0){if(errno==ENOENT)file_error=2u;return;}
-    if(!file_regular(&entry)||entry.st_dev!=dir.st_dev)return;
+    if(!w32_file_regular(&entry)||entry.st_dev!=dir.st_dev)return;
     if((U32)entry.st_size>FILE_SIZE_CAP){file_error=223u;return;}
-    flags=fcntl(FILE_FD,F_GETFL);
-    if(flags<0||(flags&O_ACCMODE)!=O_RDONLY||fstat(FILE_FD,&fd)<0||
-       !file_regular(&fd)||!file_same(&entry,&fd))return;
+    if(!w32_read_descriptor(FILE_FD,&entry,&fd))return;
     file_stat=fd;file_state.size=(U32)fd.st_size;file_ready=1;
 }
 static int file_still_valid(void)
 {
     struct stat st;
-    return file_ready&&fstat(FILE_FD,&st)>=0&&file_regular(&st)&&file_same(&file_stat,&st);
+    return file_ready&&w32_descriptor_matches(FILE_FD,&file_stat,&st);
 }
 /* A second explicit operator-owned capability: an already empty regular
    file, supplied separately using append-only redirection. No native create,
@@ -166,23 +145,20 @@ static void output_prepare(void)
     if(!file_name_valid(name)){output_error=123u;return;}
     strcpy(output_authorized,name);
     if(file_name_valid(input)&&file_name_equal(name,input))return;
-    if(lstat(FILE_DIR,&dir)<0||!S_ISDIR(dir.st_mode)||dir.st_uid!=geteuid()||
-       (dir.st_mode&0777u)!=0700u)return;
+    if(!w32_file_directory(&dir))return;
     strcpy(path,FILE_DIR "/");strcat(path,name);
     if(lstat(path,&entry)<0){if(errno==ENOENT)output_error=2u;return;}
-    if(!file_regular(&entry)||entry.st_dev!=dir.st_dev)return;
+    if(!w32_file_regular(&entry)||entry.st_dev!=dir.st_dev)return;
     if(entry.st_size){output_error=80u;return;} /* Never truncate an existing nonempty file. */
-    if(!output_flags_ok()||fstat(OUTPUT_FD,&fd)<0||!file_regular(&fd)||
-       !file_same(&entry,&fd))return;
-    if(file_ready&&file_same_object(&file_stat,&fd))return;
+    if(!output_flags_ok()||!w32_descriptor_matches(OUTPUT_FD,&entry,&fd))return;
+    if(file_ready&&w32_file_same_object(&file_stat,&fd))return;
     output_stat=fd;output_ready=1;
 }
 static int output_still_valid(void)
 {
     struct stat st;
     return output_ready&&!output_state.failed&&output_flags_ok()&&
-           fstat(OUTPUT_FD,&st)>=0&&file_regular(&st)&&
-           file_same(&output_stat,&st)&&(U32)st.st_size==output_state.size;
+           w32_descriptor_matches(OUTPUT_FD,&output_stat,&st)&&(U32)st.st_size==output_state.size;
 }
 int w32_file_dialog_name(unsigned save,char *out,unsigned cap)
 {
@@ -262,7 +238,7 @@ static const char *legacy_output_api(unsigned api,U32 *a,U32 *result,U32 *last_e
     /* Report only verified appended bytes, including an actual short write.
        A changed or unverifiable output poisons the capability; never repair
        it by truncating, retrying blindly or rewriting earlier bytes. */
-    if(fstat(OUTPUT_FD,&st)<0||!file_regular(&st)||!file_same_object(&output_stat,&st)||
+    if(fstat(OUTPUT_FD,&st)<0||!w32_file_regular(&st)||!w32_file_same_object(&output_stat,&st)||
        (U32)st.st_size!=output_state.size+(unsigned)got||
        !output_commit(&output_state,n,(unsigned)got)){
         output_state.failed=1;*last_error=29u;return 0;
@@ -370,7 +346,7 @@ static const char *file_find_api(unsigned api,U32 *a,U32 *result,U32 *last_error
         *last_error=5u;return 0;
     }
     if(!file_ready){*last_error=file_error;return 0;}
-    if(fstat(FILE_FD,&st)<0||!file_regular(&st)||!file_same(&file_stat,&st)){
+    if(!w32_descriptor_matches(FILE_FD,&file_stat,&st)){
         *last_error=30u;return 0;
     }
     if(!find_available(&find_state)){*last_error=4u;return 0;}

@@ -16,6 +16,7 @@ static int fmemfree(void *p){free(p);return 0;}
 #define ERROR_NOT_LOCKED 158u
 static unsigned local_last_error,wide_cleanup_ok=1;
 static int in_range(U32 at,U32 n,U32 size){return at<=size&&n<=size-at;}
+#include "wide-copy.h"
 #include "wide-global-heap.h"
 int main(void)
 {

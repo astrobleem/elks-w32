@@ -33,11 +33,10 @@ static struct global_block *global_region(U32 addr,unsigned n)
 static int global_exchange(U32 addr,U8 *buf,unsigned n,int write)
 {
     struct global_block *b=global_region(addr,n);
-    unsigned i,off;
+    unsigned off;
     if(!b)return 0;
     off=(unsigned)(addr-b->ptr);
-    if(write)for(i=0;i<n;++i)b->native[off+i]=buf[i];
-    else for(i=0;i<n;++i)buf[i]=b->native[off+i];
+    copy_owned_far(b->native+off,buf,n,write);
     return 1;
 }
 static U32 global_allocate(U32 flags,U32 bytes)

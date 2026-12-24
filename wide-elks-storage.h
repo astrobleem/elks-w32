@@ -26,7 +26,7 @@ static struct section *wide_locate(U32 rva,unsigned n,U32 flags,int initial,U32 
         U32 limit=initial&&a->raw<a->size?a->raw:a->size;
         if(rva<a->rva||(a->flags&flags)!=flags)continue;
         *rel=rva-a->rva;
-        if(in_range(*rel,n,limit))return a;
+        if(in_range_fast(*rel,n,limit))return a;
     }
     return 0;
 }
@@ -38,7 +38,7 @@ static int wide_contains(U32 rva,unsigned n,U32 flags,int initial)
 static int wide_exchange(struct section *a,U32 offset,U8 *buf,unsigned n,int write)
 {
     unsigned i;
-    if(!in_range(offset,n,a->size))return 0;
+    if(!in_range_fast(offset,n,a->size))return 0;
     while(n) {
         unsigned bank=(unsigned)(offset/ WIDE_CHUNK);
         unsigned in=(unsigned)(offset%WIDE_CHUNK);
@@ -69,35 +69,33 @@ static int wide_image_write(U32 rva,U8 *buf,unsigned n,U32 flags,int initial)
 }
 static U8 *wide_stack_bytes(U32 addr,unsigned n)
 {
-    if(addr>=STACK_BASE&&in_range(addr-STACK_BASE,n,STACK_SIZE))
+    if(addr>=STACK_BASE&&in_range_fast(addr-STACK_BASE,n,STACK_SIZE))
         return stack+(unsigned)(addr-STACK_BASE);
     return 0;
 }
-static int wide_guest_read(U32 addr,U8 *buf,unsigned n)
+static __attribute__((noinline)) int wide_guest_transfer(U32 addr,U8 *buf,unsigned n,int write)
 {
     U8 *s=wide_stack_bytes(addr,n);
-    if(s){memcpy(buf,s,n);return 1;}
+    if(s){if(write)memcpy(s,buf,n);else memcpy(buf,s,n);return 1;}
 #ifdef W32_WIDE_GUI
-    if(addr>=LOCAL_PTR_BASE&&addr<LOCAL_HANDLE_BASE)return local_exchange(addr,buf,n,0);
-    if(addr>=GLOBAL_PTR_BASE&&addr<GLOBAL_HANDLE_BASE)return global_exchange(addr,buf,n,0);
-    if(addr>=COMMAND_BASE&&in_range(addr-COMMAND_BASE,n,command_length)) {
+    if(addr>=LOCAL_PTR_BASE&&addr<LOCAL_HANDLE_BASE)return local_exchange(addr,buf,n,write);
+    if(addr>=GLOBAL_PTR_BASE&&addr<GLOBAL_HANDLE_BASE)return global_exchange(addr,buf,n,write);
+    if(!write&&addr>=COMMAND_BASE&&in_range_fast(addr-COMMAND_BASE,n,command_length)) {
         memcpy(buf,command_line+(unsigned)(addr-COMMAND_BASE),n);return 1;
     }
-    if(addr>=CREATE_BASE&&in_range(addr-CREATE_BASE,n,sizeof create_struct)) {
+    if(!write&&addr>=CREATE_BASE&&in_range_fast(addr-CREATE_BASE,n,sizeof create_struct)) {
         memcpy(buf,create_struct+(unsigned)(addr-CREATE_BASE),n);return 1;
     }
 #endif
-    return addr>=image&&wide_image_read(addr-image,buf,n,P_READ,0);
+    return addr>=image&&(write?wide_image_write(addr-image,buf,n,P_WRITE,0):wide_image_read(addr-image,buf,n,P_READ,0));
+}
+static int wide_guest_read(U32 addr,U8 *buf,unsigned n)
+{
+    return wide_guest_transfer(addr,buf,n,0);
 }
 static int wide_guest_write(U32 addr,U8 *buf,unsigned n)
 {
-    U8 *s=wide_stack_bytes(addr,n);
-    if(s){memcpy(s,buf,n);return 1;}
-#ifdef W32_WIDE_GUI
-    if(addr>=LOCAL_PTR_BASE&&addr<LOCAL_HANDLE_BASE)return local_exchange(addr,buf,n,1);
-    if(addr>=GLOBAL_PTR_BASE&&addr<GLOBAL_HANDLE_BASE)return global_exchange(addr,buf,n,1);
-#endif
-    return addr>=image&&wide_image_write(addr-image,buf,n,P_WRITE,0);
+    return wide_guest_transfer(addr,buf,n,1);
 }
 static int wide_name(U32 rva,const char *name,int fold)
 {
@@ -119,8 +117,8 @@ static int wide_guest_contains(U32 addr,unsigned n,U32 flags)
     if(wide_stack_bytes(addr,n))return 1;
     if(addr>=LOCAL_PTR_BASE&&addr<LOCAL_HANDLE_BASE)return local_region(addr,n)!=0;
     if(addr>=GLOBAL_PTR_BASE&&addr<GLOBAL_HANDLE_BASE)return global_region(addr,n)!=0;
-    if(flags==P_READ&&addr>=COMMAND_BASE&&in_range(addr-COMMAND_BASE,n,command_length))return 1;
-    if(flags==P_READ&&addr>=CREATE_BASE&&in_range(addr-CREATE_BASE,n,sizeof create_struct))return 1;
+    if(flags==P_READ&&addr>=COMMAND_BASE&&in_range_fast(addr-COMMAND_BASE,n,command_length))return 1;
+    if(flags==P_READ&&addr>=CREATE_BASE&&in_range_fast(addr-CREATE_BASE,n,sizeof create_struct))return 1;
     return addr>=image&&wide_contains(addr-image,n,flags,0);
 }
 static int wide_guest_writable(U32 addr,unsigned n)
