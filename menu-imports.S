@@ -12,6 +12,14 @@ RegisterClassExA:
 .globl LoadCursorA
 LoadCursorA:
     jmp *iat_LoadCursorA
+#ifdef WITH_ABOUT
+.globl LoadIconA
+LoadIconA:
+    jmp *iat_LoadIconA
+.globl ShellAboutA
+ShellAboutA:
+    jmp *iat_ShellAboutA
+#endif
 #ifdef WITH_SYSMENU
 .globl GetSystemMenu
 GetSystemMenu:
@@ -174,6 +182,9 @@ TranslateAcceleratorA:
 #ifdef WITH_FIND
     .long ilt_COMDLG32-0x400000,0,0,dll_COMDLG32-0x400000,iat_COMDLG32-0x400000
 #endif
+#ifdef WITH_ABOUT
+    .long ilt_SHELL32-0x400000,0,0,dll_SHELL32-0x400000,iat_SHELL32-0x400000
+#endif
 .section .idata$4,"aw"
 ilt_KERNEL32:
     .long api_ExitProcess-0x400000
@@ -194,6 +205,9 @@ ilt_USER32:
     .long api_TranslateAcceleratorA-0x400000
     .long api_RegisterClassExA-0x400000
     .long api_LoadCursorA-0x400000
+#ifdef WITH_ABOUT
+    .long api_LoadIconA-0x400000
+#endif
 #ifdef WITH_SYSMENU
     .long api_GetSystemMenu-0x400000
 #endif
@@ -250,6 +264,11 @@ ilt_COMDLG32:
 #endif
     .long 0
 #endif
+#ifdef WITH_ABOUT
+ilt_SHELL32:
+    .long api_ShellAboutA-0x400000
+    .long 0
+#endif
 .section .idata$5,"aw"
 iat_KERNEL32:
 iat_ExitProcess: .long api_ExitProcess-0x400000
@@ -270,6 +289,9 @@ iat_LoadAcceleratorsA: .long api_LoadAcceleratorsA-0x400000
 iat_TranslateAcceleratorA: .long api_TranslateAcceleratorA-0x400000
 iat_RegisterClassExA: .long api_RegisterClassExA-0x400000
 iat_LoadCursorA: .long api_LoadCursorA-0x400000
+#ifdef WITH_ABOUT
+iat_LoadIconA: .long api_LoadIconA-0x400000
+#endif
 #ifdef WITH_SYSMENU
 iat_GetSystemMenu: .long api_GetSystemMenu-0x400000
 #endif
@@ -324,6 +346,11 @@ iat_CommDlgExtendedError: .long api_CommDlgExtendedError-0x400000
 iat_GetOpenFileNameA: .long api_GetOpenFileNameA-0x400000
 iat_GetSaveFileNameA: .long api_GetSaveFileNameA-0x400000
 #endif
+    .long 0
+#endif
+#ifdef WITH_ABOUT
+iat_SHELL32:
+iat_ShellAboutA: .long api_ShellAboutA-0x400000
     .long 0
 #endif
 .section .idata$6,"aw"
@@ -443,10 +470,20 @@ api_LoadAcceleratorsA: .word 0
     .asciz "LoadAcceleratorsA"
 api_TranslateAcceleratorA: .word 0
     .asciz "TranslateAcceleratorA"
+#ifdef WITH_ABOUT
+api_LoadIconA: .word 0
+    .asciz "LoadIconA"
+api_ShellAboutA: .word 0
+    .asciz "ShellAboutA"
+#endif
 .section .idata$7,"aw"
 dll_KERNEL32: .asciz "KERNEL32.DLL"
 dll_USER32: .asciz "USER32.DLL"
 dll_GDI32: .asciz "GDI32.DLL"
 #ifdef WITH_FIND
 dll_COMDLG32: .asciz "COMDLG32.DLL"
+#endif
+
+#ifdef WITH_ABOUT
+dll_SHELL32: .asciz "SHELL32.DLL"
 #endif

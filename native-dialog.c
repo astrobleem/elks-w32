@@ -8,6 +8,7 @@
 #include "dialog-edit.h"
 #include "find-io.h"
 #include "filepick-io.h"
+#include "about-io.h"
 #include "resource-io.h"
 #include "window-nx.h"
 #include "edit-nx.h"
@@ -26,6 +27,9 @@
 #define FIND_EDIT 0x480u
 #define FILE_CHOICE 0x92u
 #define FILE_CHOICE_ID 103u
+#define ABOUT_ICON 0x93u
+static unsigned about_mode;
+static const struct w32_icon *about_icon;
 static unsigned find_mode,find_limit,file_mode,control_disabled[W32_DLG_ITEMS];
 static struct w32_file_pick file_pick;
 static uint32_t find_options;
@@ -165,12 +169,41 @@ static int draw_option(unsigned i,unsigned tw,unsigned th)
     }
     return 1;
 }
+static int passive(unsigned i)
+{
+    return model.item[i].kind==W32_DLG_STATIC||model.item[i].kind==ABOUT_ICON;
+}
+static uint32_t about_rgb(unsigned i)
+{
+    unsigned v=about_icon->pixels[i];
+    return about_icon->palette[v&15u]^((v&0x80u)?0x00c0c0c0UL:0uL);
+}
+static int draw_about_icon(unsigned i)
+{
+    struct dlg_rect *r=&childrect[i];
+    unsigned x,y,end,k=r->h<32u||r->w<32u?1u:2u;
+    unsigned left=(r->w-k*16u)/2u,top=(r->h-k*16u)/2u;
+    uint32_t rgb;
+    if(!about_icon){
+        fill(child[i],left,top,16u*k,16u*k,GR_RGB(0,0,128));
+        txt(child[i],left+(16u*k-12u)/2u,top+(16u*k-baseh)/2u,"32",WHITE);
+        return 1;
+    }
+    for(y=0;y<16u;++y)for(x=0;x<16u;x=end){
+        rgb=about_rgb(y*16u+x);end=x+1u;
+        while(end<16u&&about_rgb(y*16u+end)==rgb)++end;
+        if(rgb!=0x00c0c0c0UL)fill(child[i],left+k*x,top+k*y,k*(end-x),k,
+                             GR_RGB(rgb&255u,(rgb>>8)&255u,(rgb>>16)&255u));
+    }
+    return 1;
+}
 static int draw_child(unsigned i)
 {
     struct dlg_rect *r=&childrect[i];
     struct w32_dialog_item *c=&model.item[i];
     unsigned tw,th,k;
     if(c->kind==W32_DLG_EDIT)return draw_entry(i);
+    if(c->kind==ABOUT_ICON){fill(child[i],0,0,r->w,r->h,DLG_COLOR);return draw_about_icon(i);}
     if(!metrics(c->text,&tw,&th))return 0;
     fill(child[i],0,0,r->w,r->h,DLG_COLOR);
     if(c->kind==W32_DLG_STATIC){
@@ -264,7 +297,7 @@ unsigned w32_dialog_focus(void)
 int w32_dialog_set_focus(unsigned handle)
 {
     unsigned i=child_index(handle);
-    if(i==W32_DLG_ITEMS||model.item[i].kind==W32_DLG_STATIC||control_disabled[i])return 0;
+    if(i==W32_DLG_ITEMS||passive(i)||control_disabled[i])return 0;
     focus_item=i;
     if(!shown)return 1;
     GrSetFocus(child[i]);GrFlush();if(GrGetFocus()!=child[i])return 0;
@@ -278,7 +311,7 @@ void w32_dialog_close(void)
     for(i=0;i<W32_DLG_ITEMS;++i){if(child[i])GrDestroyWindow(child[i]);child[i]=0;}
     if(dialog)GrDestroyWindow(dialog);
     if(gc)GrDestroyGC(gc);
-    dialog=0;gc=0;shown=token=last_child=last_note=0;entry_item=W32_DLG_ITEMS;memset(&entry,0,sizeof entry);find_mode=find_limit=file_mode=0;find_options=0;memset(control_disabled,0,sizeof control_disabled);
+    dialog=0;gc=0;shown=token=last_child=last_note=0;entry_item=W32_DLG_ITEMS;memset(&entry,0,sizeof entry);find_mode=find_limit=file_mode=about_mode=0;about_icon=0;find_options=0;memset(control_disabled,0,sizeof control_disabled);
     if(restore)w32_window_set_focus(1u);
 }
 static int open_model(void)
@@ -299,6 +332,10 @@ static int open_model(void)
     if(!(model.style&W32_DLG_ABSOLUTE)){x+=owner.x;y+=owner.y;}
     outerw=scale(model.width,basew,4u)+4u;outerh=scale(model.height,baseh,8u)+24u;
     screenw=w32_system_metric(0);screenh=w32_system_metric(1);
+    if(about_mode){
+        if(outerw>screenw||outerh>screenh)return 0;
+        x=(screenw-outerw)/2u;y=(screenh-outerh)/2u;
+    }
     if(!dlg_inside(x,y,outerw,outerh,screenw,screenh))return 0;
     gc=GrNewGC();if(!gc)return 0;
     GrSetGCFont(gc,0);GrSetGCUseBackground(gc,GR_FALSE);
@@ -313,6 +350,8 @@ static int open_model(void)
             if(r->w<40u||r->h<baseh+4u||!dedit_init(&entry,c->text,find_mode?find_limit:W32_DLG_TEXT))goto fail;
             for(j=0;j<95u;++j)if(!font_width[j]||font_width[j]>32u)goto fail;
             entry_item=i;
+        }else if(c->kind==ABOUT_ICON){
+            if(r->w<16u||r->h<16u||baseh>16u)goto fail;
         }else if(!metrics(c->text,&tw,&th)||tw>r->w||th>r->h||
             (c->kind==W32_DLG_BUTTON&&(tw+12u>r->w||th+8u>r->h))||
             ((c->kind==FIND_CHECK||c->kind==FIND_RADIO)&&(tw+19u>r->w||r->h<14u)))goto fail;
@@ -441,6 +480,44 @@ finish:
     if(previous==1u||previous==EDIT_HWND)w32_window_set_focus(previous);
     return answer;
 }
+/* Actual synchronous native About. No guest callback or outside window
+ * control is performed while this owned dialog is visible. */
+int w32_dialog_about(const struct w32_about *about)
+{
+    GR_EVENT ev;
+    unsigned i,msg,wp,target,previous=w32_window_focus();
+    int answer=0,k;
+    if(dialog||next_token>DLG_TOKEN_LAST)return 0;
+    memset(&model,0,sizeof model);memset(control_disabled,0,sizeof control_disabled);
+    about_mode=1;about_icon=about->icon;
+    model.style=0x80c80001UL;model.width=252;model.height=66u+10u*about->lines;
+    strcpy(model.title,about->title);
+    find_item(ABOUT_ICON,101,6,5,25,24,"",0,0);
+    find_item(W32_DLG_STATIC,102,36,6,210,10,about->app,0,0);
+    find_item(W32_DLG_STATIC,103,36,18,210,10,"W32 on ELKS",0,0);
+    for(i=0;i<about->lines;++i)
+        if(about->other[i][0])find_item(W32_DLG_STATIC,104u+i,8,34u+10u*i,236,10,about->other[i],0,0);
+    model.first_focus=model.count;
+    find_item(W32_DLG_BUTTON,1,99,model.height-22u,54,16,"OK",1,0);
+    if(!open_model()||!w32_dialog_show())goto finish;
+    for(;;){
+        GrGetNextEvent(&ev);
+        if(ev.type==GR_EVENT_TYPE_ERROR||ev.type==GR_EVENT_TYPE_NONE)break;
+        k=w32_dialog_event(&ev,&msg,&wp,&target);
+        if(k<0)break;
+        if(!k){
+            if(!w32_dialog_focus()&&!w32_dialog_set_focus(token+1u+focus_item))break;
+            continue;
+        }
+        if(k!=2)continue;
+        if(target==token&&(msg==0x0010u||(msg==0x0111u&&(wp==1u||wp==2u))))answer=1;
+        break;
+    }
+finish:
+    w32_dialog_close();
+    if(previous==1u||previous==EDIT_HWND)w32_window_set_focus(previous);
+    return answer;
+}
 uint32_t w32_dialog_control_id(uint32_t handle)
 {
     unsigned i=child_index(handle);
@@ -512,7 +589,7 @@ int w32_dialog_event(const GR_EVENT *e,unsigned *msg,unsigned *wp,unsigned *targ
     else{for(i=0;i<model.count&&w!=child[i];++i){}if(i==model.count)return 0;}
     if(!shown)return 1;
     if(e->type==GR_EVENT_TYPE_EXPOSURE||e->type==GR_EVENT_TYPE_FOCUS_IN||e->type==GR_EVENT_TYPE_FOCUS_OUT){
-        if(i!=W32_DLG_ITEMS&&e->type==GR_EVENT_TYPE_FOCUS_IN&&control_disabled[i]&&GrGetFocus()==child[i])
+        if(i!=W32_DLG_ITEMS&&e->type==GR_EVENT_TYPE_FOCUS_IN&&(control_disabled[i]||(about_mode&&passive(i)))&&GrGetFocus()==child[i])
             return w32_dialog_set_focus(token+1u+focus_item)?1:-1;
         if(i==W32_DLG_ITEMS)draw_frame();
         else if(e->type==GR_EVENT_TYPE_EXPOSURE){if(!draw_child(i))return -1;}
@@ -526,7 +603,7 @@ int w32_dialog_event(const GR_EVENT *e,unsigned *msg,unsigned *wp,unsigned *targ
     }
     if(i==W32_DLG_ITEMS)return 1;
     if(e->type==GR_EVENT_TYPE_BUTTON_UP&&(e->button.changebuttons&GR_BUTTON_L)){
-        if(model.item[i].kind==W32_DLG_STATIC||control_disabled[i])return 1;
+        if(passive(i)||control_disabled[i])return 1;
         if(e->button.x<0||e->button.y<0||e->button.x>=(int)childrect[i].w||e->button.y>=(int)childrect[i].h)return 1;
         if(model.item[i].kind==FILE_CHOICE)return file_select()?1:-1;
         if(i==entry_item){
@@ -543,7 +620,7 @@ int w32_dialog_event(const GR_EVENT *e,unsigned *msg,unsigned *wp,unsigned *targ
         if(model.item[i].kind==FIND_CHECK||model.item[i].kind==FIND_RADIO){
             find_toggle(i);return redraw_children()?1:-1;
         }
-    }else if(e->type==GR_EVENT_TYPE_KEY_DOWN&&model.item[i].kind!=W32_DLG_STATIC&&!control_disabled[i]&&
+    }else if(e->type==GR_EVENT_TYPE_KEY_DOWN&&!passive(i)&&!control_disabled[i]&&
              !(e->keystroke.modifiers&(MWKMOD_CTRL|MWKMOD_ALT|MWKMOD_META|MWKMOD_ALTGR))){
         if(e->keystroke.ch==MWKEY_ESCAPE){
             /* IDCANCEL is the dialog keyboard command, not a window close.
@@ -556,7 +633,7 @@ int w32_dialog_event(const GR_EVENT *e,unsigned *msg,unsigned *wp,unsigned *targ
         if(e->keystroke.ch==MWKEY_TAB){
             j=i;
             do{j=(j+((e->keystroke.modifiers&MWKMOD_SHIFT)?model.count-1u:1u))%model.count;}
-            while(j!=i&&(model.item[j].kind==W32_DLG_STATIC||control_disabled[j]));
+            while(j!=i&&(passive(j)||control_disabled[j]));
             return w32_dialog_set_focus(token+1u+j)?1:-1;
         }
         if(i==entry_item&&e->keystroke.ch!=MWKEY_ENTER){
