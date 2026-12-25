@@ -18,4 +18,4 @@ test -f "$nx/src/include/nano-X.h"
     -Wl,--gc-sections \
     -DMWCONFIG_FILE='"mwconfig.elks"' \
     -I"$elks/include" -I"$elks/libc/include" -I"$elks/elks/include" -I"$nx/src/include" \
-    -o "$out" w32.c message-nx.c window-nx.c file-io.c file-check.c icon-io.c text-api.c font-io.c resource-loader.c native-dialog.c wide-edit.c find-io.c owned-state.c tab-draw.c filepick-io.c shell-about-io.c mono-bitmap.c gdi-map.c legacy-format.c bell-io.c drop-io.c drop-query.c icon-paint.c print-io.c ps-page.c tab-layout.c ps-tabs.c "$nx/libnano-X-medium.a"
+    -o "$out" w32-bank.c message-nx.c window-nx.c file-io.c file-check.c icon-io.c text-api.c font-io.c resource-loader.c native-dialog.c wide-edit.c find-io.c owned-state.c filepick-io.c shell-about-io.c mono-bitmap.c gdi-map.c legacy-format.c bell-io.c drop-io.c drop-query.c icon-paint.c print-io.c ps-page.c ps-tabs.c "$nx/libnano-X-medium.a"
